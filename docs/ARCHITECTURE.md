@@ -1,111 +1,46 @@
-# NextGen Android OS Launcher - System Architecture Specification
+# Architecture
 
-## 1. Executive Summary & Design Philosophy
+`launcher-app` → `launcher-features` → `launcher-core` → `launcher-platform-api`. Each module only depends on those to its right.
 
-The **NextGen Launcher** is a native, modular, production-grade Android operating system launcher engineered to serve as the primary interaction surface for a next-generation Android-based operating system. Guided by the sovereign principle:
+## State
 
-> **"Your device. Your interface. Your control."**
+| State | Owner | Stored in |
+|---|---|---|
+| Installed apps | `DefaultAppRepository`, from `LauncherApps` callbacks | Memory |
+| Hidden apps, custom names, launch counts | `AppStateStore` | SharedPreferences `app_state` |
+| Settings | `PreferencesManager` | DataStore `launcher_settings` |
+| Home layout | `WorkspaceLayoutManager` | `layout.json`, through `LayoutStore` |
 
-It bridges the user and the platform across two OS editions:
-- **Consumer Edition**: Polished, mainstream compatibility with optional intelligent assistance and familiar Material 3 styling.
-- **Open Edition**: 100% Google-free, local-first operation, fully customizable privacy controls, replaceable AI backends, and decoupled federated search providers.
+`LauncherApplication.uiState` combines settings, the active profile and system colours into one `LauncherUiState`.
+Every view draws from it, so a changed setting reaches the screen without special handling.
 
----
+Apps are identified by component and user (`AppInfo.id`), so personal and work copies stay separate.
 
-## 2. Multi-Module System Decomposition
+## Layout
 
-The project utilizes a strict 4-module tiered architecture designed to isolate concerns, enforce unidirectionality of data flow, eliminate circular dependencies, and facilitate zero-downtime evolution into an AOSP system service.
+`LayoutState` is immutable: items, dock and page count. `WorkspaceLayoutManager` is the only thing that changes it, which
+also gives undo. Dock items use the page index `DOCK_PAGE`.
 
-```
-                           ┌───────────────────────────┐
-                           │      :launcher-app        │
-                           │ (Activity, Views, UI/UX)  │
-                           └─────────────┬─────────────┘
-                                         │ depends on
-                                         ▼
-                           ┌───────────────────────────┐
-                           │    :launcher-features     │
-                           │  (Workspace, Search, NLP, │
-                           │   Themes, Widgets, etc.)  │
-                           └─────────────┬─────────────┘
-                                         │ depends on
-                                         ▼
-                           ┌───────────────────────────┐
-                           │      :launcher-core       │
-                           │ (Models, Prefs, Discovery,│
-                           │     Bridge Fallbacks)     │
-                           └─────────────┬─────────────┘
-                                         │ depends on
-                                         ▼
-                           ┌───────────────────────────┐
-                           │   :launcher-platform-api  │
-                           │  (Pure AOSP AIDL Bridges) │
-                           └───────────────────────────┘
-```
+`layout.json` is written atomically, a moment after each change and when the launcher leaves the screen. It has a version
+number and one entry per orientation. An unreadable file is kept as `layout.json.corrupt`.
 
-### Module Responsibilities
+At start, the saved layout is loaded. The default layout is built only when nothing is saved, and only after the app list
+has loaded.
 
-| Module | Core Purpose | Key Components |
-| :--- | :--- | :--- |
-| `:launcher-platform-api` | Defines pure, unencumbered interfaces for future AOSP system services. Zero dependencies on application frameworks. | `IPackageManagerBridge`, `IWindowManagerBridge`, `ISystemUiBridge`, `IDevicePolicyBridge`, `PlatformCapabilities` |
-| `:launcher-core` | Shared domain entities, low-overhead reactive state management, asynchronous application catalog discovery, and unprivileged fallback bridge. | `AppInfo`, `WorkspaceItem`, `GridConfig`, `PreferencesManager` (DataStore), `AppRepository`, `StandalonePlatformBridge` |
-| `:launcher-features` | High-level subsystem logic, search ranking, NLP intent parsing, layout coordinate matrix, theme synthesis, and backup cryptography. | `CellOccupancyMatrix`, `UniversalSearchEngine`, `CommandParser`, `FolderManager`, `ThemeEngine`, `BackupRestoreManager`, `ProfileManager` |
-| `:launcher-app` | Entry points, Android lifecycle orchestrators, high-performance hardware-accelerated custom views, drag-and-drop coordinator, and broadcast listeners. | `LauncherActivity`, `LauncherApplication`, `WorkspaceView`, `DockView`, `AppDrawerView`, `SearchOverlayView`, `CommandPaletteView` |
+## Touch
 
----
+`DragLayer` is the root view and decides what a touch means:
 
-## 3. Data Flow & Reactive State Architecture
+1. A long press opens a menu. Moving the finger further closes the menu and starts a drag.
+2. Vertical swipes and two-finger gestures are taken from the icon underneath, so they never also open an app.
+3. Scrollable widgets keep their own vertical scrolling, and `WorkspaceView` keeps horizontal swipes.
 
-The application is architected around **Unidirectional Data Flow (UDF)** with **Kotlin Coroutines** and **StateFlow**:
+`DragAndDropCoordinator` turns a drop position into an action (move, create folder, add to folder, invalid). It has no
+Android dependencies, so it is unit tested directly.
 
-```
-[System Events / Package Changes / User Gestures]
-                       │
-                       ▼
-            [AppRepository / Managers]
-                       │  (Mutates DataStore / Memory State)
-                       ▼
-           [StateFlow<T> Reactive Streams]
-                       │  (Dispatched on Dispatchers.Main.immediate)
-                       ▼
-            [Hardware-Accelerated Views]
-     (WorkspaceView, AppDrawerView, SearchOverlayView)
-                       │
-                       ▼
-             [60/120 FPS Frame Rendering]
-```
+## Privacy
 
-1. **State Persistence**: All user preferences, grid layouts, dock configurations, gesture mappings, and profile triggers are persisted reactively via Jetpack DataStore (`PreferencesManager`).
-2. **App Discovery**: `AppRepository` queries `LauncherApps` and `PackageManager` on background threads (`Dispatchers.IO`), caching icons and sorting metrics without blocking the main render loop.
-3. **Workspace Coordinates**: `CellOccupancyMatrix` tracks cell reservations across $N$ pages. Placements are validated mathematically before persistence to guarantee zero item collisions.
-
----
-
-## 4. Subsystem Deep-Dive
-
-### 4.1. Workspace & Drag-and-Drop
-- **Grid Layout**: Fully customizable $M \times N$ matrix (defaults to $4 \times 6$, supports $3 \times 3$ up to $8 \times 8$).
-- **Multi-Page Horizontal Paging**: Paged horizontal scroller with spring physics overscroll indicators.
-- **Collision Avoidance**: Real-time bounding-box intersection calculations during drag-and-drop.
-- **Persistence & Undo/Redo**: Full state snapshotting using JSON serializable `WorkspaceLayout` trees.
-
-### 4.2. Universal Search Engine
-- **Fuzzy Matcher**: Levenshtein distance typo tolerance combined with prefix weighting, word-boundary scoring, and camelCase/word initialism matching.
-- **Multilingual Support**: Real-time phonetic transliteration for Tamil script and Latin transliterated inputs.
-- **Search Providers**: Apps, Contacts, Math/Unit Evaluation, Settings Shortcuts, and Web fallbacks.
-
-### 4.3. Universal Command Palette
-- **NLP Intent Extraction**: Rule-based similarity parser extracting actions, target entities, and parameters.
-- **Risk Classification**:
-  - `SAFE`: Direct execution (e.g. toggle flashlight, battery saver).
-  - `MEDIUM`: Contextual feedback/toast notification (e.g. switch profile).
-  - `HIGH_CONFIRMATION_REQUIRED`: Explicit modal safety prompt (e.g. reset workspace layout, uninstall package).
-
-### 4.4. Theme Engine
-- **Dynamic Monet Token Synthesis**: Samples wallpaper bitmaps to extract dominant hues and synthetically builds full Material 3 tonal palettes.
-- **AMOLED Pure Black**: Forces `#000000` surface and window backgrounds for OLED panel power savings.
-- **Presets**: Built-in curated themes (`AMOLED_STEALTH`, `NEON_CYBER`, `NORDIC_LIGHT`, `PIXEL_CLEAN`).
-
-### 4.5. Backup & Security
-- **AES-256-GCM Encryption**: Passphrase-derived symmetric encryption using PBKDF2 with HMAC-SHA256 (65,536 iterations) and 12-byte random IV.
-- **Biometric Guard**: Standard `androidx.biometric.BiometricPrompt` protects hidden applications, private spaces, and sensitive launcher configurations.
+- Hidden apps are never given to search or to the home screen.
+- When the lock is on, opening hidden apps and turning the lock off both need an unlock. Any outcome except success is a refusal.
+- The Private profile always needs an unlock. It ends when the screen turns off or the launcher restarts.
+- Resetting the launcher keeps hidden apps hidden and the lock on.
