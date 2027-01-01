@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">NextGen OS</string>
     <string name="device_admin_description">Used only to lock the screen when you run the Lock action.</string>
+    <string name="notification_dots_label">Launcher notification dots</string>
 </resources>

@@ -6,20 +6,18 @@ import java.io.File
 import java.io.FileNotFoundException
 import org.json.JSONObject
 
-/**
- * Persists layouts to a single JSON file. Each orientation has its own entry so that separate
- * portrait and landscape layouts can be added without changing the format.
- */
-class LayoutStore(private val file: File) {
+/** The separately arranged home screens. LIST keeps its favourites in [LayoutState.dock]. */
+enum class LayoutKey(val id: String) { PORTRAIT("portrait"), LANDSCAPE("landscape"), LIST("list") }
 
-    enum class Orientation(val key: String) { PORTRAIT("portrait"), LANDSCAPE("landscape") }
+/** Persists every layout to a single JSON file. */
+class LayoutStore(private val file: File) {
 
     private val atomicFile = AtomicFile(file)
 
     /** Returns null when nothing usable is saved, in which case a default layout should be built. */
     @Synchronized
-    fun load(orientation: Orientation = Orientation.PORTRAIT): LayoutState? = try {
-        readRoot()?.getJSONObject("layouts")?.optJSONObject(orientation.key)?.let(LayoutState::fromJson)
+    fun load(key: LayoutKey = LayoutKey.PORTRAIT): LayoutState? = try {
+        readRoot()?.getJSONObject("layouts")?.optJSONObject(key.id)?.let(LayoutState::fromJson)
     } catch (e: org.json.JSONException) {
         // Keep the unreadable file for recovery instead of silently overwriting it.
         Log.e("LayoutStore", "Saved layout is unreadable; starting from defaults", e)
@@ -29,11 +27,13 @@ class LayoutStore(private val file: File) {
     }
 
     @Synchronized
-    fun save(state: LayoutState, orientation: Orientation = Orientation.PORTRAIT) {
+    fun save(state: LayoutState, key: LayoutKey = LayoutKey.PORTRAIT) {
         val layouts = try { readRoot()?.optJSONObject("layouts") } catch (_: org.json.JSONException) { null }
-        val root = JSONObject()
-            .put("version", VERSION)
-            .put("layouts", (layouts ?: JSONObject()).put(orientation.key, state.toJson()))
+        write((layouts ?: JSONObject()).put(key.id, state.toJson()))
+    }
+
+    private fun write(layouts: JSONObject) {
+        val root = JSONObject().put("version", VERSION).put("layouts", layouts)
         val out = atomicFile.startWrite()
         try {
             out.write(root.toString().toByteArray())
@@ -43,6 +43,11 @@ class LayoutStore(private val file: File) {
             throw e
         }
     }
+
+    /** Replaces every saved layout, e.g. after restoring a backup. */
+    @Synchronized
+    fun replaceAll(layouts: Map<LayoutKey, LayoutState>) =
+        write(JSONObject().also { for ((key, layout) in layouts) it.put(key.id, layout.toJson()) })
 
     private fun readRoot(): JSONObject? = try {
         JSONObject(String(atomicFile.readFully()))

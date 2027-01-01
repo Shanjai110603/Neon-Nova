@@ -44,7 +44,9 @@ sealed class WorkspaceItem {
         val label: String,
         val customLabel: String? = null,
         val isWorkProfile: Boolean = false,
-        val userSerial: Long = AppInfo.OWNER
+        val userSerial: Long = AppInfo.OWNER,
+        /** What swiping up on this icon does; see SwipeAction. Null for the normal home gesture. */
+        val swipeUp: String? = null
     ) : WorkspaceItem() {
         /** Finds the app this icon points to, tolerating a launcher activity renamed by an update. */
         fun resolve(apps: List<AppInfo>): AppInfo? {

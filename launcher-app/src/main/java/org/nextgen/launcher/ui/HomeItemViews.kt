@@ -2,10 +2,14 @@ package org.nextgen.launcher.ui
 
 import android.appwidget.AppWidgetHostView
 import android.content.Context
+import android.graphics.Color
+import android.text.TextUtils
 import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
+import org.nextgen.launcher.R
 import org.nextgen.launcher.core.model.AppInfo
 import org.nextgen.launcher.core.model.WorkspaceItem
 import org.nextgen.launcher.features.icons.IconEngine
@@ -63,8 +67,41 @@ class HomeItemViews(
             onLongClick(item, view)
             true
         }
+        view.setTag(R.id.home_item, item)
         view.visibility = if (item.id == content.draggedItemId) View.INVISIBLE else View.VISIBLE
         return view
+    }
+
+    /** Icon with its name beside it, for the list home. */
+    fun createRow(item: WorkspaceItem, content: HomeContent): View {
+        val icon = create(item, content, showLabel = false).apply {
+            // The whole row is the button.
+            isClickable = false
+            isLongClickable = false
+            isFocusable = false
+            visibility = View.VISIBLE
+        }
+        return LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = ripple(content.ui.theme, radiusPx = dp(24))
+            addView(icon, LinearLayout.LayoutParams(dp(content.ui.settings.iconSizeDp + 8), ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(context.text(18f).apply {
+                text = (icon as? AppIconView)?.labelTextView?.text
+                setTextColor(Color.WHITE)
+                setShadowLayer(6f, 0f, 1f, Color.BLACK)
+                setPadding(dp(14), 0, 0, 0)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            contentDescription = icon.contentDescription
+            setTag(R.id.home_item, item)
+            setOnClickListener { onClick(item, icon) }
+            setOnLongClickListener {
+                onLongClick(item, icon)
+                true
+            }
+            visibility = if (item.id == content.draggedItemId) View.INVISIBLE else View.VISIBLE
+        }
     }
 
     private fun widgetView(item: WorkspaceItem.Widget, ui: LauncherUiState): View {

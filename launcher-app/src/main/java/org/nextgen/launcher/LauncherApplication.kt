@@ -30,13 +30,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.nextgen.launcher.core.data.AppRepository
 import org.nextgen.launcher.core.data.DefaultAppRepository
+import org.nextgen.launcher.core.data.LauncherSettings
 import org.nextgen.launcher.core.data.PreferencesManager
 import org.nextgen.launcher.core.model.AppInfo
 import org.nextgen.launcher.core.model.WorkspaceItem
 import org.nextgen.launcher.core.platform.StandalonePlatformBridge
 import org.nextgen.launcher.features.accessibility.AccessibilityManager
+import org.nextgen.launcher.features.automation.AutomationAction
 import org.nextgen.launcher.features.automation.AutomationEngine
-import org.nextgen.launcher.features.desktop.DesktopModeManager
+import org.nextgen.launcher.features.automation.AutomationRules
+import org.nextgen.launcher.features.backup.LauncherBackup
 import org.nextgen.launcher.features.diagnostics.DiagnosticRecorder
 import org.nextgen.launcher.features.icons.IconEngine
 import org.nextgen.launcher.features.privacy.PrivacyManager
@@ -50,6 +53,8 @@ import org.nextgen.launcher.features.settings.LauncherUiState
 import org.nextgen.launcher.features.settings.SettingsRepository
 import org.nextgen.launcher.features.themes.ThemeEngine
 import org.nextgen.launcher.features.widgets.WidgetManager
+import org.nextgen.launcher.features.workspace.LayoutKey
+import org.nextgen.launcher.features.workspace.LayoutState
 import org.nextgen.launcher.features.workspace.LayoutStore
 import org.nextgen.launcher.features.workspace.WorkspaceLayoutManager
 
@@ -68,10 +73,11 @@ open class LauncherApplication : Application() {
     val profileManager by lazy { ProfileManager(preferencesManager, appScope) }
     val widgetManager by lazy { WidgetManager(this) }
     val workspaceLayoutManager by lazy { WorkspaceLayoutManager() }
-    val desktopModeManager by lazy { DesktopModeManager(this) }
     val privacyManager by lazy { PrivacyManager(this) }
     val settingsRepository by lazy { SettingsRepository(preferencesManager, appScope) }
-    val automationEngine by lazy { AutomationEngine(profileManager, onThemePreset = {}) }
+    val automationEngine by lazy {
+        AutomationEngine({ AutomationRules.decode(uiState.value.settings.automationRules) }, ::runAutomation)
+    }
 
     val searchEngine by lazy {
         UniversalSearchEngine(
@@ -87,17 +93,33 @@ open class LauncherApplication : Application() {
     private val accessibilityManager by lazy { AccessibilityManager(this) }
     private val layoutStore by lazy { LayoutStore(File(filesDir, "layout.json")) }
 
+    /** One writer at a time, in the order the saves were requested. */
+    private val layoutIo = Dispatchers.IO.limitedParallelism(1)
+
+    /** Layouts other than the active one, which lives in [workspaceLayoutManager]. */
+    private val inactiveLayouts = mutableMapOf<LayoutKey, LayoutState>()
+    private var activeLayout = LayoutKey.PORTRAIT
+
+    private val isLandscape = MutableStateFlow(false)
+
+    /** Filled by the notification listener when the user allows it. */
+    val notificationDots = MutableStateFlow(emptySet<String>())
+
     /** Bumped when wallpaper colours or system dark mode change. */
     private val themeInputs = MutableStateFlow(0)
 
     val uiState: StateFlow<LauncherUiState> by lazy {
-        combine(preferencesManager.settings, profileManager.activeProfile, themeInputs) { settings, profile, _ ->
+        combine(
+            preferencesManager.settings, profileManager.activeProfile, themeInputs, isLandscape, notificationDots
+        ) { settings, profile, _, landscape, dots ->
             val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
             LauncherUiState(
                 settings = settings,
                 theme = themeEngine.resolve(settings.themeMode, profile, dark),
                 profile = profile,
-                reducedMotion = settings.reducedMotion || accessibilityManager.isReducedMotionPreferred()
+                reducedMotion = settings.reducedMotion || accessibilityManager.isReducedMotionPreferred(),
+                isLandscape = landscape,
+                notificationDots = dots
             )
         }.stateIn(appScope, SharingStarted.Eagerly, LauncherUiState())
     }
@@ -120,6 +142,21 @@ open class LauncherApplication : Application() {
         }
         listenForThemeChanges()
         endPrivateSessionOnScreenOff()
+        AutomationRunner(automationEngine).start(this)
+    }
+
+    /** Called by the activity, because this process can also be told about other apps' rotation. */
+    fun setLandscape(landscape: Boolean) {
+        isLandscape.value = landscape
+    }
+
+    private fun runAutomation(action: AutomationAction) {
+        when (action) {
+            // Private always needs an unlock, so a rule may not open it.
+            is AutomationAction.SwitchProfile ->
+                if (action.profileId != DefaultProfiles.PRIVATE.id) profileManager.activate(action.profileId)
+            is AutomationAction.SetTheme -> appScope.launch { preferencesManager.update { it.copy(themeMode = action.mode) } }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -140,75 +177,153 @@ open class LauncherApplication : Application() {
         return (visible + appRepository.hiddenAppsFlow.value).sortedBy { it.displayLabel.lowercase() }
     }
 
+    /** Rebuilds the visible layout from defaults and leaves the other ones alone. */
     suspend fun resetLayout() {
         appRepository.isLoaded.first { it }
-        val settings = preferencesManager.settings.first()
-        workspaceLayoutManager.restore(
-            WorkspaceLayoutManager.defaultLayout(
-                appRepository.appsFlow.value, settings.gridColumns, settings.gridRows, settings.dockColumns
-            )
-        )
+        inactiveLayouts.remove(activeLayout)
+        workspaceLayoutManager.restore(buildLayout(activeLayout, uiState.value.settings))
     }
 
     fun resetEverything() {
         appScope.launch {
             preferencesManager.resetToDefaults()
             profileManager.endPrivateSession()
-            resetLayout()
+            replaceLayouts(emptyMap())
         }
     }
 
+    private fun keyFor(ui: LauncherUiState): LayoutKey = when {
+        ui.isListHome -> LayoutKey.LIST
+        ui.isLandscape -> LayoutKey.LANDSCAPE
+        else -> LayoutKey.PORTRAIT
+    }
+
+    /** Swaps in the layout for the current home style and orientation. */
+    fun selectLayout(ui: LauncherUiState) {
+        val key = keyFor(ui)
+        if (!_isLayoutReady.value || key == activeLayout) return
+        saveLayoutNow()
+        inactiveLayouts[activeLayout] = workspaceLayoutManager.state.value
+        activeLayout = key
+        workspaceLayoutManager.restore(layoutFor(key, ui.settings))
+        pruneLayout()
+    }
+
+    private fun layoutFor(key: LayoutKey, settings: LauncherSettings): LayoutState =
+        inactiveLayouts[key] ?: buildLayout(key, settings)
+
+    /** Landscape and list start as a copy of the portrait home, so nothing has to be set up twice. */
+    private fun buildLayout(key: LayoutKey, settings: LauncherSettings): LayoutState = when (key) {
+        LayoutKey.PORTRAIT -> WorkspaceLayoutManager.defaultLayout(
+            appRepository.appsFlow.value, settings.gridColumns, settings.gridRows, settings.dockColumns
+        )
+        LayoutKey.LANDSCAPE -> WorkspaceLayoutManager.reflow(
+            layoutFor(LayoutKey.PORTRAIT, settings), settings.landscapeColumns, settings.landscapeRows
+        )
+        LayoutKey.LIST -> WorkspaceLayoutManager.favouritesFrom(layoutFor(LayoutKey.PORTRAIT, settings))
+    }
+
+    private fun allLayouts(): Map<LayoutKey, LayoutState> =
+        inactiveLayouts + (activeLayout to workspaceLayoutManager.state.value)
+
     private suspend fun prepareLayout() {
-        val saved = withContext(Dispatchers.IO) {
+        val saved = withContext(layoutIo) {
             try {
-                layoutStore.load()
+                LayoutKey.entries.mapNotNull { key -> layoutStore.load(key)?.let { key to it } }.toMap()
             } catch (e: IOException) {
-                Log.e(TAG, "Could not read the saved layout", e)
-                null
+                Log.e(TAG, "Could not read the saved layouts", e)
+                emptyMap()
             }
         }
-        // Default icons need the app list, which is still loading at this point.
-        if (saved != null) workspaceLayoutManager.restore(saved) else resetLayout()
+        // Default icons need the app list.
         appRepository.isLoaded.first { it }
         // Until saved settings arrive the UI state holds the default grid, which could displace saved items.
         val settings = preferencesManager.settings.first()
-        uiState.first { it.settings == settings }
+        val ui = uiState.first { it.settings == settings }
 
-        val widgets = workspaceLayoutManager.state.value.items.filterIsInstance<WorkspaceItem.Widget>()
-        widgetManager.releaseUnused(widgets.map { it.appWidgetId }.toSet())
+        inactiveLayouts += saved
+        activeLayout = keyFor(ui)
+        workspaceLayoutManager.restore(layoutFor(activeLayout, settings))
+        releaseUnusedWidgets()
 
         appScope.launch {
-            combine(appRepository.appsFlow, appRepository.hiddenAppsFlow) { _, hidden -> hidden }.collect { hidden ->
-                workspaceLayoutManager.pruneMissing { packageName, activityName, serial ->
-                    appRepository.isInstalled(packageName, serial) && hidden.none {
-                        it.packageName == packageName && it.userSerial == serial &&
-                            (activityName == null || it.activityName == activityName)
-                    }
-                }
-            }
+            combine(appRepository.appsFlow, appRepository.hiddenAppsFlow) { _, _ -> }.collect { pruneLayout() }
         }
         _isLayoutReady.value = true
         appScope.launch {
             workspaceLayoutManager.state.collectLatest {
                 delay(SAVE_DELAY_MS)
-                saveLayout()
+                saveLayout(activeLayout, it)
             }
         }
     }
 
-    /** Writes the layout now, e.g. because the launcher is going to the background. */
-    fun saveLayoutNow() {
-        if (_isLayoutReady.value) appScope.launch { saveLayout() }
+    private fun releaseUnusedWidgets() = widgetManager.releaseUnused(
+        allLayouts().values.flatMap { it.items }.filterIsInstance<WorkspaceItem.Widget>().map { it.appWidgetId }.toSet()
+    )
+
+    private fun keepsApp(packageName: String, activityName: String?, serial: Long): Boolean =
+        appRepository.isInstalled(packageName, serial) && appRepository.hiddenAppsFlow.value.none {
+            it.packageName == packageName && it.userSerial == serial && (activityName == null || it.activityName == activityName)
+        }
+
+    /** Other layouts are cleaned when they are next shown. */
+    private fun pruneLayout() = workspaceLayoutManager.pruneMissing(::keepsApp)
+
+    fun createBackup() = LauncherBackup(
+        uiState.value.settings,
+        allLayouts().mapValues { (_, layout) -> WorkspaceLayoutManager.prune(layout, ::keepsApp) },
+        appRepository.exportState()
+    )
+
+    /** Returns false, having changed nothing, when the app data in [backup] is malformed. */
+    suspend fun restoreBackup(backup: LauncherBackup): Boolean {
+        try {
+            appRepository.importState(backup.appState)
+        } catch (e: org.json.JSONException) {
+            Log.w(TAG, "Unusable backup", e)
+            return false
+        }
+        profileManager.endPrivateSession()
+        preferencesManager.update { backup.settings }
+        replaceLayouts(backup.layouts.mapValues { (_, layout) -> layout.copy(items = layout.items.filter(::isUsableWidget)) })
+        return true
     }
 
-    private suspend fun saveLayout() {
+    /** Widget ids are only meaningful on the phone that created them. */
+    private fun isUsableWidget(item: WorkspaceItem): Boolean {
+        if (item !is WorkspaceItem.Widget) return true
+        val provider = widgetManager.getWidgetInfo(item.appWidgetId)?.provider ?: return false
+        return provider.packageName == item.providerPackage && provider.className == item.providerClass
+    }
+
+    private suspend fun replaceLayouts(layouts: Map<LayoutKey, LayoutState>) {
+        val settings = preferencesManager.settings.first()
+        val ui = uiState.first { it.settings == settings }
+        inactiveLayouts.clear()
+        inactiveLayouts += layouts
+        activeLayout = keyFor(ui)
+        workspaceLayoutManager.restore(layoutFor(activeLayout, settings))
+        pruneLayout()
+        val all = allLayouts()
+        writeLayouts { layoutStore.replaceAll(all) }
+    }
+
+    /** Writes the layout now, e.g. because the launcher is going to the background. */
+    fun saveLayoutNow() {
+        if (!_isLayoutReady.value) return
+        val key = activeLayout
         val layout = workspaceLayoutManager.state.value
-        withContext(Dispatchers.IO + NonCancellable) {
-            try {
-                layoutStore.save(layout)
-            } catch (e: IOException) {
-                Log.e(TAG, "Could not save the layout", e)
-            }
+        appScope.launch { saveLayout(key, layout) }
+    }
+
+    private suspend fun saveLayout(key: LayoutKey, layout: LayoutState) = writeLayouts { layoutStore.save(layout, key) }
+
+    private suspend fun writeLayouts(write: () -> Unit) = withContext(layoutIo + NonCancellable) {
+        try {
+            write()
+        } catch (e: IOException) {
+            Log.e(TAG, "Could not save the layout", e)
         }
     }
 

@@ -46,9 +46,7 @@ class AppDrawerView(
         itemAnimator = null
         clipToPadding = false
     }
-    private val alphabet = AlphabetStripView(context) { letter ->
-        DrawerController.alphabetIndex(adapter.apps)[letter]?.let { grid.scrollToPositionWithOffset(it, 0) }
-    }
+    private val alphabet = AlphabetStripView(context, ::showLetter)
     private val emptyText = context.text(15f).apply {
         gravity = Gravity.CENTER
         text = "No apps found"
@@ -78,6 +76,10 @@ class AppDrawerView(
         searchField.onTextChanged { refresh(scrollToTop = true) }
     }
 
+    fun showLetter(letter: Char) {
+        DrawerController.alphabetIndex(adapter.apps)[letter]?.let { grid.scrollToPositionWithOffset(it, 0) }
+    }
+
     fun submitApps(apps: List<AppInfo>) {
         allApps = apps
         if (category !in DrawerController.categoriesIn(apps)) category = AppCategory.ALL
@@ -91,7 +93,7 @@ class AppDrawerView(
         emptyText.setTextColor(state.theme.textSecondary)
         alphabet.setTextColor(state.theme.textSecondary)
         adapter.isList = state.settings.drawerViewMode == DrawerViewMode.LIST.name
-        grid.spanCount = if (adapter.isList) 1 else state.settings.drawerColumns
+        grid.spanCount = if (adapter.isList) 1 else if (state.isLandscape) state.settings.drawerColumns * 2 else state.settings.drawerColumns
         // View sizes depend on the mode, so recycled views from the other one cannot be reused.
         list.recycledViewPool.clear()
         buildTabs()
@@ -179,7 +181,7 @@ class AppDrawerView(
             val app = apps[position]
             val visual = when (val view = holder.itemView) {
                 is RowView -> {
-                    view.bind(ui.theme, app.displayLabel, trailingText = if (app.isHidden) "Hidden" else "")
+                    view.bind(ui.theme, app.displayLabel, trailingText = if (app.isHidden) "Hidden" else if (ui.hasDot(app.packageName, app.userSerial)) "●" else "")
                     view.icon.visibility = VISIBLE
                     view.icon.scaleType = ImageView.ScaleType.FIT_CENTER
                     icons.loadInto(view.icon, app, ui.iconShape, dp(40))

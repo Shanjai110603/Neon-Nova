@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import org.nextgen.launcher.core.model.AppCategory
 import org.nextgen.launcher.core.model.AppInfo
 
@@ -52,6 +53,10 @@ interface AppRepository {
     /** Long-press shortcuts. Empty unless this app is the default launcher. */
     fun getShortcuts(app: AppInfo): List<ShortcutInfo>
     fun launchShortcut(packageName: String, shortcutId: String, userSerial: Long): Boolean
+
+    /** Hidden apps, custom labels and launch counts, for backups. */
+    fun exportState(): JSONObject
+    suspend fun importState(json: JSONObject)
 
     fun getFrequentlyUsedApps(limit: Int = 8): List<AppInfo> =
         appsFlow.value.filter { it.launchCount > 0 }.sortedByDescending { it.launchCount }.take(limit)
@@ -234,6 +239,13 @@ class DefaultAppRepository(
         true
     } catch (_: Exception) {
         false
+    }
+
+    override fun exportState(): JSONObject = store.export()
+
+    override suspend fun importState(json: JSONObject) {
+        withContext(ioDispatcher) { store.import(json) }
+        refreshApps()
     }
 
     private fun userFor(serial: Long): UserHandle? =

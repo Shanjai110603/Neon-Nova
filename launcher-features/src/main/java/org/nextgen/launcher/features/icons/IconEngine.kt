@@ -27,16 +27,30 @@ class IconEngine(
     private val scope: CoroutineScope,
     private val renderDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
-    private data class Key(val appId: String, val source: Int, val shape: IconShape, val size: Int)
+    private data class Key(val appId: String, val source: Int, val shape: IconShape, val size: Int, val pack: String?)
+
+    private val packs = IconPackLoader(context)
+
+    @Volatile
+    private var pack: IconPack? = null
 
     private val cache = object : LruCache<Key, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
         override fun sizeOf(key: Key, value: Bitmap) = value.allocationByteCount
     }
 
+    /** Switches icon packs. An empty or uninstalled package means no pack. */
+    fun usePack(packageName: String) {
+        if (packageName == pack?.packageName.orEmpty()) return
+        pack = if (packageName.isEmpty()) null else packs.open(packageName)
+    }
+
+    fun installedPacks(): List<IconPackLoader.IconPackInfo> = packs.installedPacks()
+
     /** Shows the icon at once when cached, otherwise as soon as it is rendered. Safe for recycled views. */
     fun loadInto(view: ImageView, app: AppInfo, shape: IconShape, sizePx: Int) {
         // The source drawable changes whenever an app update reloads the catalog, which refreshes the entry.
-        val key = Key(app.id, System.identityHashCode(app.icon), shape, sizePx)
+        val activePack = pack
+        val key = Key(app.id, System.identityHashCode(app.icon), shape, sizePx, activePack?.packageName)
         view.clearColorFilter()
         view.tag = key
         cache.get(key)?.let {
@@ -45,16 +59,26 @@ class IconEngine(
         }
         view.setImageDrawable(null)
         scope.launch {
-            val bitmap = withContext(renderDispatcher) { render(app, shape, sizePx) }
+            val bitmap = withContext(renderDispatcher) { render(app, shape, sizePx, activePack) }
             cache.put(key, bitmap)
             if (view.tag == key) view.setImageBitmap(bitmap)
         }
     }
 
-    fun render(app: AppInfo, shape: IconShape, sizePx: Int): Bitmap {
+    private fun render(app: AppInfo, shape: IconShape, sizePx: Int, pack: IconPack?): Bitmap {
+        // Pack artwork already has its intended outline, so it is not cut to the chosen shape.
+        pack?.iconFor(app.packageName, app.activityName)?.let { packIcon ->
+            val plain = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            packIcon.drawOn(Canvas(plain), 0, sizePx)
+            return withWorkBadge(plain, app, sizePx)
+        }
         val drawable = app.icon ?: context.packageManager.defaultActivityIcon
         // Drawables keep mutable bounds, so one instance must not be drawn from two threads at once.
         val shaped = synchronized(drawable) { drawShaped(drawable, shape, sizePx) }
+        return withWorkBadge(shaped, app, sizePx)
+    }
+
+    private fun withWorkBadge(shaped: Bitmap, app: AppInfo, sizePx: Int): Bitmap {
         val user = app.userHandle
         if (!app.isWorkProfile || user == null) return shaped
         val badged = context.packageManager.getUserBadgedIcon(BitmapDrawable(context.resources, shaped), user)

@@ -89,6 +89,22 @@ class WorkspaceLayoutManager(private val folderManager: FolderManager = FolderMa
         return position.pageIndex
     }
 
+    /** Places several items as one undo step. */
+    fun addAllToNewPages(items: List<WorkspaceItem>, columns: Int, rows: Int): Boolean {
+        val current = _state.value
+        val added = reflow(LayoutState(items), columns, rows)
+        val pageCount = current.pageCount + added.pageCount
+        if (items.isEmpty() || pageCount > MAX_PAGES) return false
+        val shifted = added.items.map { it.at(it.position.copy(pageIndex = it.position.pageIndex + current.pageCount)) }
+        return edit(current.copy(items = current.items + shifted, pageCount = pageCount))
+    }
+
+    /** Appends to the dock, or to the favourites in the list layout. */
+    fun addToDock(item: WorkspaceItem, capacity: Int): Boolean {
+        val current = _state.value
+        return current.dock.size < capacity && edit(current.copy(dock = (current.dock + item).reindexed()))
+    }
+
     fun addPage(): Boolean {
         val current = _state.value
         return current.pageCount < MAX_PAGES && edit(current.copy(pageCount = current.pageCount + 1))
@@ -135,18 +151,7 @@ class WorkspaceLayoutManager(private val folderManager: FolderManager = FolderMa
      * [keepApp] receives a null activity name for shortcuts, which belong to a whole package.
      */
     fun pruneMissing(keepApp: (packageName: String, activityName: String?, userSerial: Long) -> Boolean) {
-        fun clean(layout: LayoutState): LayoutState {
-            fun keep(item: WorkspaceItem): WorkspaceItem? = when (item) {
-                is WorkspaceItem.AppIcon -> item.takeIf { keepApp(it.packageName, it.activityName, it.userSerial) }
-                is WorkspaceItem.Shortcut -> item.takeIf { keepApp(it.packageName, null, it.userSerial) }
-                is WorkspaceItem.Widget -> item
-                is WorkspaceItem.Folder -> {
-                    val children = item.items.filter { keepApp(it.packageName, it.activityName, it.userSerial) }
-                    if (children.size == item.items.size) item else item.copy(items = children).collapsed()
-                }
-            }
-            return layout.copy(items = layout.items.mapNotNull(::keep), dock = layout.dock.mapNotNull(::keep).reindexed())
-        }
+        fun clean(layout: LayoutState) = prune(layout, keepApp)
         val cleaned = clean(_state.value)
         if (cleaned == _state.value) return
         for (i in undoStack.indices) undoStack[i] = clean(undoStack[i])
@@ -195,6 +200,41 @@ class WorkspaceLayoutManager(private val folderManager: FolderManager = FolderMa
                 pageCount = 2
             )
         }
+
+        /** Rearranges a layout for another grid, keeping its reading order. */
+        fun reflow(source: LayoutState, columns: Int, rows: Int): LayoutState {
+            var next = LayoutState(dock = source.dock)
+            val ordered = source.items.sortedWith(compareBy({ it.position.pageIndex }, { it.position.cellY }, { it.position.cellX }))
+            for (item in ordered) {
+                val p = item.position
+                val sized = item.at(p.copy(spanX = p.spanX.coerceAtMost(columns), spanY = p.spanY.coerceAtMost(rows)))
+                val position = next.firstVacant(sized, 0, columns, rows)
+                next = next.copy(items = next.items + sized.at(position), pageCount = maxOf(next.pageCount, position.pageIndex + 1))
+            }
+            return next
+        }
+
+        /** See [pruneMissing]. */
+        fun prune(
+            layout: LayoutState,
+            keepApp: (packageName: String, activityName: String?, userSerial: Long) -> Boolean
+        ): LayoutState {
+            fun keep(item: WorkspaceItem): WorkspaceItem? = when (item) {
+                is WorkspaceItem.AppIcon -> item.takeIf { keepApp(it.packageName, it.activityName, it.userSerial) }
+                is WorkspaceItem.Shortcut -> item.takeIf { keepApp(it.packageName, null, it.userSerial) }
+                is WorkspaceItem.Widget -> item
+                is WorkspaceItem.Folder -> {
+                    val children = item.items.filter { keepApp(it.packageName, it.activityName, it.userSerial) }
+                    if (children.size == item.items.size) item else item.copy(items = children).collapsed()
+                }
+            }
+            return layout.copy(items = layout.items.mapNotNull(::keep), dock = layout.dock.mapNotNull(::keep).reindexed())
+        }
+
+        /** First favourites for the list home: the dock, then the apps used for the grid. */
+        fun favouritesFrom(source: LayoutState, count: Int = 6): LayoutState = LayoutState(
+            dock = (source.dock + source.items).filter { it !is WorkspaceItem.Widget }.take(count).reindexed()
+        )
 
         fun iconFor(app: AppInfo, position: ItemPosition = ItemPosition(0, 0, 0)) = WorkspaceItem.AppIcon(
             id = UUID.randomUUID().toString(),

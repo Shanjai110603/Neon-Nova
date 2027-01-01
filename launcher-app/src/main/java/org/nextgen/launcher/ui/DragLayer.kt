@@ -15,6 +15,7 @@ import android.widget.ImageView
 import androidx.core.view.drawToBitmap
 import kotlin.math.abs
 import kotlin.math.hypot
+import org.nextgen.launcher.R
 import org.nextgen.launcher.core.model.ItemPosition
 import org.nextgen.launcher.core.model.WorkspaceItem
 import org.nextgen.launcher.features.gestures.GestureRecognizer
@@ -31,6 +32,7 @@ class DragLayer(
     context: Context,
     private val workspace: WorkspaceView,
     private val dock: DockView,
+    private val favourites: FavouritesView,
     private val gestures: GestureRecognizer,
     private val host: Host
 ) : FrameLayout(context) {
@@ -39,6 +41,9 @@ class DragLayer(
         val layoutState: LayoutState
         val dockCapacity: Int
         val theme: ThemeTokens
+
+        /** True while [FavouritesView] replaces the pages and the dock. */
+        val isListHome: Boolean
 
         /** False while an overlay covers the home screen. */
         val isHomeExposed: Boolean
@@ -77,6 +82,10 @@ class DragLayer(
     private var startedOnEmptySpace = false
     private var pending: Pending? = null
     private var drag: Drag? = null
+
+    /** The item under the finger when the current or latest touch began. */
+    var touchedItem: WorkspaceItem? = null
+        private set
 
     val isDragging: Boolean get() = drag != null
 
@@ -147,11 +156,18 @@ class DragLayer(
         downY = ev.y
         pending = null
         val overDock = ev.x >= dock.left && ev.x < dock.right && ev.y >= dock.top && ev.y < dock.bottom
-        val itemView = workspace.itemViewAt(ev.x - workspace.left, ev.y - workspace.top)
-        startedOnEmptySpace = itemView == null && !overDock &&
-            ev.x >= workspace.left && ev.x < workspace.right && ev.y >= workspace.top && ev.y < workspace.bottom
+        val isList = host.isListHome
+        val area: View = if (isList) favourites else workspace
+        val itemView = when {
+            isList -> favourites.itemViewAt(ev.x - favourites.left, ev.y - favourites.top)
+            overDock -> dock.itemViewAt(ev.x - dock.left, ev.y - dock.top)
+            else -> workspace.itemViewAt(ev.x - workspace.left, ev.y - workspace.top)
+        }
+        touchedItem = itemView?.getTag(R.id.home_item) as? WorkspaceItem
+        startedOnEmptySpace = itemView == null && (isList || !overDock) &&
+            ev.x >= area.left && ev.x < area.right && ev.y >= area.top && ev.y < area.bottom
         // Lists inside widgets keep their own vertical scrolling.
-        val scrollsItself = itemView != null && itemView !is AppIconView && canScroll(itemView)
+        val scrollsItself = touchedItem is WorkspaceItem.Widget && itemView != null && canScroll(itemView)
         observeGestures = host.isHomeExposed && !menu.isShowing && !scrollsItself
     }
 
@@ -244,6 +260,7 @@ class DragLayer(
         removeTarget.visibility = INVISIBLE
         workspace.showHighlight(null)
         dock.showHighlight(null)
+        favourites.showHighlight(null)
     }
 
     private fun updateDrag() {
@@ -257,11 +274,15 @@ class DragLayer(
         val state = host.layoutState
 
         d.overRemove = touchY < removeTarget.bottom + dp(8)
-        val overDock = !d.overRemove && centreY >= dock.top
+        val row: DropRow = if (host.isListHome) favourites else dock
+        val rowView = row as View
+        val overDock = !d.overRemove && (host.isListHome || centreY >= dock.top)
         var highlight: ItemPosition? = null
         d.action = when {
             d.overRemove -> DragAction.Invalid
-            overDock -> DragAndDropCoordinator.resolveDockDrop(d.item, dock.slotAt(centreX - dock.left), state.dock, host.dockCapacity)
+            overDock -> DragAndDropCoordinator.resolveDockDrop(
+                d.item, row.slotAt(centreX - rowView.left, centreY - rowView.top), state.dock, host.dockCapacity
+            )
             else -> {
                 val page = workspace.currentPageView.coordinator()
                 val p = d.item.position
@@ -272,7 +293,7 @@ class DragLayer(
         }
         val valid = d.action != DragAction.Invalid
         workspace.showHighlight(highlight, (if (valid) theme.primary else Color.RED).withAlpha(0x55))
-        dock.showHighlight(if (overDock) (if (valid) theme.primary else Color.RED).withAlpha(0x55) else null)
+        row.showHighlight(if (overDock) (if (valid) theme.primary else Color.RED).withAlpha(0x55) else null)
         removeTarget.background = rounded(if (d.overRemove) 0xFFD93A3A.toInt() else theme.surface, dp(24), theme.cardBorder)
         removeTarget.setTextColor(if (d.overRemove) Color.WHITE else theme.textPrimary)
 

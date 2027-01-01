@@ -1,6 +1,7 @@
 package org.nextgen.launcher.core.data
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Per-app user state (hidden, renamed, launch counts), keyed by [org.nextgen.launcher.core.model.AppInfo.id]. */
@@ -29,6 +30,33 @@ class AppStateStore(context: Context) {
     fun recordLaunch(id: String) = synchronized(lock) {
         launches[id] = (launches[id] ?: 0) + 1
         prefs.edit().putString("launches", JSONObject(launches.toMap()).toString()).apply()
+    }
+
+    fun export(): JSONObject = synchronized(lock) {
+        JSONObject()
+            .put("hidden", JSONArray(hidden.toList()))
+            .put("labels", JSONObject(labels.toMap()))
+            .put("launches", JSONObject(launches.toMap()))
+    }
+
+    /** Replaces everything with [json]. Parses all of it first, so a bad file changes nothing. */
+    fun import(json: JSONObject) {
+        val newHidden = json.getJSONArray("hidden").let { a -> List(a.length()) { a.getString(it) } }
+        val newLabels = json.getJSONObject("labels").let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
+        val newLaunches = json.getJSONObject("launches").let { o -> o.keys().asSequence().associateWith { o.getInt(it) } }
+        synchronized(lock) {
+            hidden.clear()
+            hidden += newHidden
+            labels.clear()
+            labels += newLabels
+            launches.clear()
+            launches += newLaunches
+            prefs.edit()
+                .putStringSet("hidden", hidden.toSet())
+                .putString("labels", JSONObject(labels.toMap()).toString())
+                .putString("launches", JSONObject(launches.toMap()).toString())
+                .apply()
+        }
     }
 
     private fun <T> readMap(key: String, read: (JSONObject, String) -> T): MutableMap<String, T> {

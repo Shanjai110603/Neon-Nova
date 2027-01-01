@@ -25,7 +25,7 @@ class FolderManager {
 
             val iconItems = categoryApps.map { app ->
                 WorkspaceItem.AppIcon(
-                    id = "folder_item_${app.id}",
+                    id = java.util.UUID.randomUUID().toString(),
                     position = ItemPosition(0, 0, 0),
                     packageName = app.packageName,
                     activityName = app.activityName,
@@ -37,7 +37,7 @@ class FolderManager {
 
             folders.add(
                 WorkspaceItem.Folder(
-                    id = "smart_folder_${category.name.lowercase()}",
+                    id = "folder_${java.util.UUID.randomUUID()}",
                     position = ItemPosition(0, index % 4, index / 4),
                     title = category.displayName,
                     items = iconItems,

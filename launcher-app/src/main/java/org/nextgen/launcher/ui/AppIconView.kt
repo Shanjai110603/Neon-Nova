@@ -1,7 +1,9 @@
 package org.nextgen.launcher.ui
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -25,6 +27,9 @@ class AppIconView(context: Context) : LinearLayout(context) {
     val dragVisual: View get() = iconSlot
 
     private var wantedIconSize = dp(56)
+    private var hasDot = false
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val dotEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
 
     init {
         orientation = VERTICAL
@@ -47,6 +52,7 @@ class AppIconView(context: Context) : LinearLayout(context) {
         contentDescription = if (app.isWorkProfile) "${app.displayLabel}, work" else app.displayLabel
         iconSlot.background = null
         iconSlot.setIcons(listOf(app), icons, ui, wantedIconSize)
+        setDot(ui.hasDot(app.packageName, app.userSerial), ui)
     }
 
     fun bindFolder(
@@ -56,6 +62,24 @@ class AppIconView(context: Context) : LinearLayout(context) {
         contentDescription = "${folder.title}, folder, ${children.size} apps"
         iconSlot.background = rounded(ui.theme.surface.withAlpha(0xB3), (wantedIconSize * 0.28f).toInt(), ui.theme.cardBorder)
         iconSlot.setIcons(children.take(4), icons, ui, wantedIconSize, grid = true)
+        setDot(children.any { ui.hasDot(it.packageName, it.userSerial) }, ui)
+    }
+
+    private fun setDot(show: Boolean, ui: LauncherUiState) {
+        hasDot = show
+        dotPaint.color = ui.theme.primary
+        if (show) contentDescription = "$contentDescription, has notifications"
+        invalidate()
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (!hasDot) return
+        val radius = iconSlot.width / 9f
+        val x = iconSlot.right - radius
+        val y = iconSlot.top + radius
+        canvas.drawCircle(x, y, radius, dotEdge) // keeps the dot visible on an icon of the same colour
+        canvas.drawCircle(x, y, radius * 0.78f, dotPaint)
     }
 
     private fun setLabel(label: String, ui: LauncherUiState, show: Boolean, onWallpaper: Boolean) {

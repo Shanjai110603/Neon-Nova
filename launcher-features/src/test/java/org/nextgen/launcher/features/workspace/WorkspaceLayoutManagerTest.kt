@@ -180,4 +180,25 @@ class WorkspaceLayoutManagerTest {
         assertEquals(Pair(2, 1), WidgetManager.calculateCellSpan(300, 120, 200, 260, 5, 6))
         assertEquals(Pair(5, 6), WidgetManager.calculateCellSpan(9000, 9000, 200, 260, 5, 6))
     }
+
+    @Test
+    fun reflowKeepsOrderAndFitsTheOtherGrid() {
+        val source = LayoutState((0 until 20).map { icon("i$it", it % 4, it / 4) }, listOf(icon("d")).reindexed())
+        val result = WorkspaceLayoutManager.reflow(source, 7, 2)
+        assertEquals(source.items.map { it.id }, result.items.map { it.id })
+        assertEquals(2, result.pageCount)
+        assertEquals(ItemPosition(1, 5, 0), result.items.last().position)
+        assertEquals(source.dock, result.dock)
+    }
+
+    @Test
+    fun severalFoldersAreAddedAndUndoneTogether() {
+        manager.restore(LayoutState(listOf(icon("a"))))
+        val folders = (0 until 5).map { WorkspaceItem.Folder("f$it", ItemPosition(0, 0, 0), "F", listOf(icon("x$it"), icon("y$it"))) }
+        assertTrue(manager.addAllToNewPages(folders, 2, 2))
+        assertEquals(3, state.pageCount)
+        assertEquals("Existing pages are left alone", listOf("a"), state.items.filter { it.position.pageIndex == 0 }.map { it.id })
+        manager.undo()
+        assertEquals(1, state.items.size)
+    }
 }

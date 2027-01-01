@@ -4,6 +4,7 @@ import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -30,14 +31,22 @@ import org.junit.runner.RunWith
 import org.nextgen.launcher.core.data.LauncherSettings
 import org.nextgen.launcher.core.model.AppCategory
 import org.nextgen.launcher.core.model.WorkspaceItem
+import org.nextgen.launcher.features.automation.AutomationAction
+import org.nextgen.launcher.features.automation.AutomationRule
+import org.nextgen.launcher.features.automation.AutomationRules
+import org.nextgen.launcher.features.automation.AutomationTrigger
+import org.nextgen.launcher.features.gestures.GestureAction
+import org.nextgen.launcher.features.gestures.SwipeAction
+import org.nextgen.launcher.features.settings.LauncherUiState
 import org.nextgen.launcher.features.settings.SettingsCategory
+import org.nextgen.launcher.features.workspace.LayoutKey
 import org.nextgen.launcher.features.workspace.LayoutStore
 import org.nextgen.launcher.ui.boundsIn
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.android.controller.ActivityController
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowAlertDialog
@@ -409,6 +418,214 @@ class LauncherActivityTest {
         waitFor("rebind") { activity.dock.childCount == 4 }
     }
 
+    private fun rotate(landscape: Boolean) {
+        RuntimeEnvironment.setQualifiers(if (landscape) "w891dp-h411dp-land-420dpi" else "w411dp-h891dp-port-420dpi")
+        controller.configurationChange(app.resources.configuration)
+        waitFor("rotation") { app.uiState.value.isLandscape == landscape }
+        layoutPass()
+    }
+
+    @Test
+    fun listHomeShowsFavouritesThatCanBeReorderedAndKeepsTheGridLayout() {
+        loadApps()
+        val grid = layout
+        update { it.copy(homeStyle = "LIST") }
+        layoutPass()
+        assertEquals(6, layout.dock.size)
+        assertEquals(View.GONE, activity.workspace.visibility)
+        assertTrue(texts(activity.favourites).containsAll(listOf("Phone", "Camera")))
+
+        fun row(name: String) = activity.favourites.viewFor(icon(name).id)!!.boundsIn(activity.dragLayer)
+        finger.tap(row("phone").exactCenterX(), row("phone").exactCenterY())
+        assertEquals(listOf("com.phone"), app.fakeApps.launched)
+
+        val from = row("phone")
+        val to = row("browser")
+        finger.longPressAndDrag(from.left + 60f, from.exactCenterY(), from.left + 60f, to.bottom - 2f)
+        assertEquals("com.phone", (layout.dock[2] as WorkspaceItem.AppIcon).packageName)
+        layoutPass()
+
+        val out = row("camera")
+        finger.longPressAndDrag(out.left + 60f, out.exactCenterY(), 540f, 60f)
+        assertEquals(5, layout.dock.size)
+
+        // Letters open the drawer at that letter.
+        finger.down(activity.dragLayer.width - 20f, activity.favourites.top + activity.favourites.height / 2f)
+        finger.up(activity.dragLayer.width - 20f, activity.favourites.top + activity.favourites.height / 2f)
+        assertTrue(activity.drawer.isOpen)
+        activity.drawer.close()
+
+        val favourites = layout
+        update { it.copy(homeStyle = "GRID") }
+        assertEquals("The grid is untouched by edits to the list", grid, layout)
+        update { it.copy(homeStyle = "LIST") }
+        assertEquals(favourites, layout)
+    }
+
+    @Test
+    fun landscapeHasItsOwnLayout() {
+        loadApps()
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, activity.requestedOrientation)
+        update { it.copy(allowRotation = true) }
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, activity.requestedOrientation)
+        val portrait = layout
+        rotate(landscape = true)
+        assertEquals(portrait.items.map { it.id }.toSet(), layout.items.map { it.id }.toSet())
+        app.workspaceLayoutManager.removeItem(icon("maps").id)
+        val landscape = layout
+        rotate(landscape = false)
+        assertEquals(portrait, layout)
+        rotate(landscape = true)
+        assertEquals(landscape, layout)
+        val store = LayoutStore(File(app.filesDir, "layout.json"))
+        waitFor("both saved") {
+            finger.hold(50)
+            store.load(LayoutKey.PORTRAIT) == portrait && store.load(LayoutKey.LANDSCAPE) == landscape
+        }
+    }
+
+    /** The simulator keeps its window size when rotated, so positions are checked on a phone that starts sideways. */
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land-420dpi")
+    fun everythingFitsSideways() {
+        update { it.copy(allowRotation = true) }
+        loadApps()
+        waitFor("landscape") { app.uiState.value.isLandscape }
+        layoutPass()
+        val root = activity.dragLayer
+        assertTrue(root.width > root.height)
+        for (item in layout.items + layout.dock) {
+            val b = boundsOf(item)
+            assertTrue("$item at $b", root.width >= b.right && root.height >= b.bottom && b.left >= 0 && b.top >= 0)
+            assertTrue("$item is too small to tap: $b", b.height() >= 48 * 2.625f - 1)
+        }
+        assertTrue("Dock sits beside the search bar", activity.dock.left > 200 * 2.6f)
+        val dir = System.getProperty("screenshots")?.let(::File)?.takeIf { android.os.Build.VERSION.SDK_INT == 34 }
+        dir?.let { shoot(it, "home-landscape") }
+
+        val from = boundsOf(icon("maps"))
+        val dock = activity.dock
+        finger.longPressAndDrag(from.exactCenterX(), from.exactCenterY(), dock.right - 30f, dock.top + dock.height / 2f)
+        assertEquals("com.maps", (layout.dock.last() as WorkspaceItem.AppIcon).packageName)
+
+        update { it.copy(homeStyle = "LIST") }
+        layoutPass()
+        for (item in layout.dock) {
+            val b = activity.favourites.viewFor(item.id)!!.boundsIn(root)
+            assertTrue("$item at $b", b.top >= 0 && b.bottom <= root.height)
+        }
+        dir?.let { shoot(it, "home-list-landscape") }
+        update { it.copy(homeStyle = "GRID") }
+        activity.onOpenAppDrawer()
+        dir?.let { shoot(it, "drawer-landscape") }
+    }
+
+    @Test
+    fun iconsCanHaveTheirOwnSwipe() {
+        loadApps()
+        fun assign(action: SwipeAction) =
+            app.workspaceLayoutManager.updateItem((icon("maps") as WorkspaceItem.AppIcon).copy(swipeUp = action.encode()))
+        fun swipe(name: String) = boundsOf(icon(name)).let {
+            finger.swipe(it.exactCenterX(), it.exactCenterY(), it.exactCenterX(), it.exactCenterY() - 700)
+        }
+        assign(SwipeAction.OpenApp(apps.first { it.packageName == "com.notes" }.id))
+        swipe("maps")
+        assertEquals(listOf("com.notes"), app.fakeApps.launched)
+        assertFalse(activity.drawer.isOpen)
+        assign(SwipeAction.Run(GestureAction.OPEN_SETTINGS))
+        swipe("maps")
+        assertTrue(activity.settings.isOpen)
+        activity.settings.close()
+        swipe("chess")
+        assertTrue("Other icons keep the normal swipe", activity.drawer.isOpen)
+    }
+
+    @Test
+    fun notificationDotsFollowTheListener() {
+        loadApps()
+        app.notificationDots.value = setOf(LauncherUiState.dotKey("com.phone", 0))
+        finger.hold(50)
+        assertTrue(activity.dock.viewFor(icon("phone").id)!!.contentDescription.contains("notifications"))
+        assertFalse(activity.dock.viewFor(icon("messages").id)!!.contentDescription.contains("notifications"))
+    }
+
+    @Test
+    fun automationRulesRunFromSystemEvents() {
+        loadApps()
+        val rule = AutomationRule(AutomationTrigger.Charging(true), AutomationAction.SetTheme("DARK"))
+        val sneaky = AutomationRule(AutomationTrigger.Charging(true), AutomationAction.SwitchProfile("private"))
+        update { it.copy(automationRules = AutomationRules.encode(listOf(rule, sneaky))) }
+        app.sendBroadcast(Intent(Intent.ACTION_POWER_CONNECTED))
+        waitFor("theme") { app.uiState.value.settings.themeMode == "DARK" }
+        finger.hold(50)
+        assertEquals("Rules never open the Private profile", "personal", app.profileManager.activeProfile.value.id)
+    }
+
+    @Test
+    fun suggestedFoldersGoOnANewPage() {
+        loadApps()
+        finger.down(540f, 300f)
+        finger.hold(700)
+        finger.up(540f, 300f)
+        clickText("Suggest folders")
+        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        finger.hold(50)
+        val folder = layout.items.filterIsInstance<WorkspaceItem.Folder>().single()
+        assertEquals("Productivity", folder.title)
+        assertEquals(2, folder.position.pageIndex)
+        assertEquals(2, activity.workspace.currentPage)
+    }
+
+    @Test
+    fun backupRestoresLayoutSettingsAndHiddenApps() {
+        loadApps()
+        update { it.copy(gridColumns = 6) }
+        app.fakeApps.setAppHidden(apps.first { it.packageName == "com.chess" }, true)
+        waitFor("prune") { layout.items.size == 5 }
+        val saved = layout
+        val uri = android.net.Uri.parse("content://files/backup")
+        val file = java.io.ByteArrayOutputStream()
+        val files = shadowOf(app.contentResolver)
+        files.registerOutputStream(uri, file)
+        val flow = activity.backup
+        flow.write(uri, "long passphrase".toCharArray())
+        waitFor("backup") { ShadowToast.getTextOfLatestToast() != null }
+        assertEquals("Backup saved", ShadowToast.getTextOfLatestToast())
+        assertFalse(file.toString().contains("chess"))
+        files.registerInputStreamSupplier(uri) { file.toByteArray().inputStream() }
+
+        app.resetEverything()
+        app.fakeApps.setAppHidden(apps.first { it.packageName == "com.chess" }, false)
+        waitFor("reset") { app.uiState.value.settings.gridColumns == 5 && layout != saved }
+
+        flow.read(uri, "wrong".toCharArray())
+        waitFor("refusal") { ShadowToast.getTextOfLatestToast().startsWith("Wrong passphrase") }
+        assertTrue(layout != saved)
+
+        flow.read(uri, "long passphrase".toCharArray())
+        waitFor("question") { (org.robolectric.shadows.ShadowDialog.getLatestDialog() as? androidx.appcompat.app.AlertDialog)?.isShowing == true }
+        assertTrue("Nothing changes before confirming", layout != saved)
+        (org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog)
+            .getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        waitFor("restore") { ShadowToast.getTextOfLatestToast() == "Backup restored" }
+        assertEquals(saved, layout)
+        assertEquals(6, app.uiState.value.settings.gridColumns)
+        assertEquals(listOf("com.chess"), app.fakeApps.hiddenAppsFlow.value.map { it.packageName })
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w1280dp-h800dp-land-240dpi")
+    fun largeScreensGetATaskbar() {
+        loadApps()
+        assertTrue(activity.canLockRotation.not())
+        waitFor("landscape") { app.uiState.value.isLandscape }
+        layoutPass()
+        val dock = activity.dock
+        assertTrue(dock.left > 0 && dock.right < activity.dragLayer.width && dock.bottom > activity.dragLayer.height * 0.9)
+        System.getProperty("screenshots")?.let { shoot(File(it), "tablet-taskbar") }
+    }
+
     /** Writes PNGs for a person to look at when -Dscreenshots=<dir> is given. */
     @Test
     fun screenshots() {
@@ -447,6 +664,14 @@ class LauncherActivityTest {
         shoot(dir, "settings-icons-dark")
         activity.settings.show(SettingsCategory.GESTURES)
         shoot(dir, "settings-gestures-dark")
+        activity.settings.show(SettingsCategory.HOME_SCREEN)
+        shoot(dir, "settings-home-dark")
+        activity.settings.close()
+        app.notificationDots.value = setOf(LauncherUiState.dotKey("com.phone", 0), LauncherUiState.dotKey("com.messages", 0))
+        update { it.copy(homeStyle = "LIST", themeMode = "DARK") }
+        shoot(dir, "home-list")
+        update { it.copy(homeStyle = "GRID", themeMode = "LIGHT", allowRotation = true) }
+        shoot(dir, "home-dots")
     }
 
     private fun shoot(dir: File, name: String) {

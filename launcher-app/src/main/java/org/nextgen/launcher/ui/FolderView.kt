@@ -81,6 +81,7 @@ class FolderView(
     override fun applyState(state: LauncherUiState) {
         super.applyState(state)
         setBackgroundColor(Color.BLACK.withAlpha(0x8C))
+        (content.layoutParams as LayoutParams).width = if (state.isLandscape) dp(420) else MATCH_PARENT
         content.background = rounded(state.theme.surface, dp(28), state.theme.cardBorder)
         titleField.setTextColor(state.theme.textPrimary)
     }

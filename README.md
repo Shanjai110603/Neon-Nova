@@ -5,13 +5,17 @@ An Android home-screen launcher written in Kotlin with Android Views. Runs on An
 ## What works
 
 - **Home screen:** pages, a dock, folders and widgets. Touch and hold to open a menu, keep moving to drag. Removing something can be undone, and the layout can be locked.
+- **List home:** an alternative one-handed home with up to 8 favourites and an A–Z strip.
+- **Landscape and tablets:** a separate landscape layout, and a taskbar on large screens.
 - **App drawer:** grid or list, category tabs, filtering and an A–Z strip.
 - **Search:** apps, device settings and a calculator, with typo tolerance and Tamil/Latin matching.
 - **Command palette:** typed commands such as `torch on`, `work profile`, `dark theme` or `open maps`.
-- **Appearance:** wallpaper colours, light, dark, black and neon themes; icon shape, size and labels.
-- **Gestures:** swipes, double and triple tap, and pinches, each assignable in Settings.
+- **Appearance:** wallpaper colours, light, dark, black and neon themes; icon packs, icon shape, size and labels, and optional notification dots.
+- **Gestures:** swipes, double and triple tap, and pinches, each assignable in Settings. Single icons can have their own swipe-up action.
 - **Privacy:** hidden apps, optionally behind your fingerprint, face or PIN.
 - **Profiles:** Work, Study, Gaming and others, each with a theme and hidden app categories.
+- **Automation:** switch profile or theme by time, charging or battery level.
+- **Backup:** save and restore everything in a passphrase-encrypted file.
 
 [docs/FEATURE_COMPLETION_REPORT.md](docs/FEATURE_COMPLETION_REPORT.md) lists what is partly built or missing.
 

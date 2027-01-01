@@ -4,6 +4,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.nextgen.launcher.core.data.LauncherSettings
 import org.nextgen.launcher.core.data.PreferencesManager
+import org.nextgen.launcher.features.automation.AutomationAction
+import org.nextgen.launcher.features.automation.AutomationRule
+import org.nextgen.launcher.features.automation.AutomationRules
 import org.nextgen.launcher.features.appdrawer.DrawerViewMode
 import org.nextgen.launcher.features.gestures.GestureAction
 import org.nextgen.launcher.features.gestures.GestureType
@@ -16,6 +19,18 @@ interface SettingsActions {
     val versionName: String
     val isDefaultLauncher: Boolean
     val isScreenLockAllowed: Boolean
+    val areNotificationDotsAllowed: Boolean
+
+    /** False on tablets, which always rotate. */
+    val canLockRotation: Boolean
+
+    /** Package name to label. */
+    val iconPacks: List<Pair<String, String>>
+    fun openNotificationAccess()
+    fun addAutomationRule()
+    fun editAutomationRule(rule: AutomationRule)
+    fun createBackup()
+    fun restoreBackup()
     fun openHiddenApps()
     fun setHiddenAppsLock(enabled: Boolean)
     fun setScreenLockAllowed(allowed: Boolean)
@@ -41,11 +56,17 @@ class SettingsRepository(
         val s = state.settings
         return when (category) {
             SettingsCategory.HOME_SCREEN -> listOf(
-                SettingItem.Slider("Columns", "Icons across each page", 4..7, s.gridColumns) { v -> save { it.copy(gridColumns = v) } },
-                SettingItem.Slider("Rows", "Icons down each page", 4..8, s.gridRows) { v -> save { it.copy(gridRows = v) } },
-                SettingItem.Slider("Dock icons", "Most icons the dock can hold", 3..7, s.dockColumns) { v -> save { it.copy(dockColumns = v) } },
-                SettingItem.Toggle("Lock layout", "Prevents moving, adding or removing items", s.layoutLocked) { v -> save { it.copy(layoutLocked = v) } }
-            )
+                SettingItem.Choice(
+                    "Style", "The list keeps up to $MAX_FAVOURITES favourites within reach of your thumb",
+                    HomeStyle.entries.map { it.name to it.title }, s.homeStyle
+                ) { v -> save { it.copy(homeStyle = v) } }
+            ) + (if (state.isListHome) emptyList() else gridItems(s, actions)) +
+                SettingItem.Toggle("Lock layout", "Prevents moving, adding or removing items", s.layoutLocked) { v -> save { it.copy(layoutLocked = v) } } +
+                SettingItem.Toggle(
+                    "Notification dots", "Needs notification access. Only which apps have notifications is used, never their text.",
+                    actions.areNotificationDotsAllowed
+                ) { actions.openNotificationAccess() } +
+                rotationItems(s, actions)
 
             SettingsCategory.APP_DRAWER -> listOf(
                 SettingItem.Choice("Layout", "How apps are arranged", DrawerViewMode.entries.map { it.name to it.title }, s.drawerViewMode) { v ->
@@ -55,7 +76,11 @@ class SettingsRepository(
             )
 
             SettingsCategory.ICONS -> listOf(
-                SettingItem.Choice("Shape", "Applied to every app icon", IconShape.entries.map { it.name to it.title }, s.iconShape) { v ->
+                SettingItem.Choice(
+                    "Icon pack", if (actions.iconPacks.isEmpty()) "No icon packs are installed" else "Apps missing from the pack keep their own icon",
+                    listOf("" to "None") + actions.iconPacks, s.iconPack
+                ) { v -> save { it.copy(iconPack = v) } },
+                SettingItem.Choice("Shape", "Not used for icons from a pack", IconShape.entries.map { it.name to it.title }, s.iconShape) { v ->
                     save { it.copy(iconShape = v) }
                 },
                 SettingItem.Slider("Size", "In dp", 40..68, s.iconSizeDp) { v -> save { it.copy(iconSizeDp = v) } },
@@ -101,6 +126,18 @@ class SettingsRepository(
                 )
             )
 
+            SettingsCategory.AUTOMATION -> AutomationRules.decode(s.automationRules).map { rule ->
+                SettingItem.Action(rule.trigger.title, describe(rule)) { actions.editAutomationRule(rule) }
+            } + SettingItem.Action(
+                "Add a rule", "Rules run while the launcher is in memory, and can be a little late if the phone was asleep",
+                actions::addAutomationRule
+            )
+
+            SettingsCategory.BACKUP -> listOf(
+                SettingItem.Action("Create backup", "Saves layouts, settings, hidden apps and custom names with a passphrase", actions::createBackup),
+                SettingItem.Action("Restore backup", "Replaces your current setup. Widgets from another phone have to be added again.", actions::restoreBackup)
+            )
+
             SettingsCategory.ABOUT -> listOf(
                 SettingItem.Action(
                     "Default launcher",
@@ -109,8 +146,35 @@ class SettingsRepository(
                 ),
                 SettingItem.Action("Share diagnostics", "Recent events and memory use. Nothing is sent automatically.", actions::shareDiagnostics),
                 SettingItem.Action("Reset launcher", "Restores default settings and home screen", actions::confirmResetAll),
+                SettingItem.Action("Plugins and AI suggestions", "Not available yet") {},
                 SettingItem.Action("Version", actions.versionName) {}
             )
         }
     }
+
+    private fun describe(rule: AutomationRule): String {
+        val action = when (val a = rule.action) {
+            is AutomationAction.SwitchProfile ->
+                "Switch to ${DefaultProfiles.ALL_DEFAULT_PROFILES.firstOrNull { it.id == a.profileId }?.name ?: a.profileId}"
+            is AutomationAction.SetTheme -> "Theme: ${ThemeMode.entries.firstOrNull { it.name == a.mode }?.title ?: a.mode}"
+        }
+        return if (rule.isEnabled) action else "$action (off)"
+    }
+
+    private fun gridItems(s: LauncherSettings, actions: SettingsActions): List<SettingItem> = buildList {
+        add(SettingItem.Slider("Columns", "Icons across each page", 4..7, s.gridColumns) { v -> save { it.copy(gridColumns = v) } })
+        add(SettingItem.Slider("Rows", "Icons down each page", 4..8, s.gridRows) { v -> save { it.copy(gridRows = v) } })
+        add(SettingItem.Slider("Dock icons", "Most icons the dock can hold", 3..7, s.dockColumns) { v -> save { it.copy(dockColumns = v) } })
+        if (s.allowRotation || !actions.canLockRotation) {
+            add(SettingItem.Slider("Landscape columns", "Icons across when turned sideways", 5..10, s.landscapeColumns) { v -> save { it.copy(landscapeColumns = v) } })
+            add(SettingItem.Slider("Landscape rows", "Icons down when turned sideways", 2..6, s.landscapeRows) { v -> save { it.copy(landscapeRows = v) } })
+        }
+    }
+
+    private fun rotationItems(s: LauncherSettings, actions: SettingsActions): List<SettingItem> =
+        if (!actions.canLockRotation) emptyList() else listOf(
+            SettingItem.Toggle("Rotate with the phone", "Landscape has its own arrangement, copied from portrait the first time", s.allowRotation) { v ->
+                save { it.copy(allowRotation = v) }
+            }
+        )
 }

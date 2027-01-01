@@ -9,6 +9,8 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 import org.nextgen.launcher.core.data.AppRepository
 import org.nextgen.launcher.core.model.AppCategory
 import org.nextgen.launcher.core.model.AppInfo
@@ -45,6 +47,11 @@ class FakeAppRepository : AppRepository {
         publish(all.map { if (it.id == app.id) it.copy(customLabel = customLabel) else it })
     override fun isInstalled(packageName: String, userSerial: Long) = all.any { it.packageName == packageName }
     override fun getShortcuts(app: AppInfo) = emptyList<ShortcutInfo>()
+    override fun exportState() = JSONObject().put("hidden", JSONArray(all.filter { it.isHidden }.map { it.id }))
+    override suspend fun importState(json: JSONObject) {
+        val hidden = json.getJSONArray("hidden").let { a -> List(a.length()) { a.getString(it) } }
+        publish(all.map { it.copy(isHidden = it.id in hidden) })
+    }
     override fun launchShortcut(packageName: String, shortcutId: String, userSerial: Long) = false
 }
 

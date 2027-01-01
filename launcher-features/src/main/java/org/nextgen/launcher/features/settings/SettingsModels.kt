@@ -9,6 +9,8 @@ enum class SettingsCategory(val title: String, val summary: String, val iconEmoj
     GESTURES("Gestures", "Swipes, taps, pinches and screen lock", "👆"),
     PROFILES("Profiles", "Work, Study, Gaming and more", "🎭"),
     PRIVACY("Privacy", "Hidden apps and app lock", "🛡️"),
+    AUTOMATION("Automation", "Change profile or theme by time, charging or battery", "⏰"),
+    BACKUP("Backup", "Save or restore your setup in an encrypted file", "💾"),
     ABOUT("About", "Version, default launcher, diagnostics, reset", "ℹ️")
 }
 

@@ -38,10 +38,9 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
     val currentPageView: WorkspacePageView get() = getChildAt(currentPage) as WorkspacePageView
 
     fun bind(layout: LayoutState, content: HomeContent, views: HomeItemViews, extraPage: Boolean) {
-        val settings = content.ui.settings
-        if (columns != settings.gridColumns || rows != settings.gridRows) {
-            columns = settings.gridColumns
-            rows = settings.gridRows
+        if (columns != content.ui.columns || rows != content.ui.rows) {
+            columns = content.ui.columns
+            rows = content.ui.rows
             removeAllViews()
         }
         reducedMotion = content.ui.reducedMotion

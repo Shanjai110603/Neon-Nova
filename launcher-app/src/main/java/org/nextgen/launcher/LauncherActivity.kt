@@ -3,18 +3,22 @@ package org.nextgen.launcher
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityOptions
+import android.app.TimePickerDialog
 import android.app.admin.DevicePolicyManager
 import android.app.role.RoleManager
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.format.DateFormat
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -24,11 +28,13 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextClock
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -42,28 +48,39 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.nextgen.launcher.core.model.AppInfo
 import org.nextgen.launcher.core.model.WorkspaceItem
+import org.nextgen.launcher.features.appdrawer.DrawerController
+import org.nextgen.launcher.features.automation.AutomationAction
+import org.nextgen.launcher.features.automation.AutomationRule
+import org.nextgen.launcher.features.automation.AutomationRules
+import org.nextgen.launcher.features.automation.AutomationTrigger
 import org.nextgen.launcher.features.commands.CommandActions
 import org.nextgen.launcher.features.commands.CommandExecutionResult
 import org.nextgen.launcher.features.commands.CommandParser
 import org.nextgen.launcher.features.commands.CommandRegistry
 import org.nextgen.launcher.features.commands.RiskLevel
+import org.nextgen.launcher.features.desktop.DesktopModeManager
+import org.nextgen.launcher.features.folders.FolderManager
 import org.nextgen.launcher.features.gestures.GestureAction
 import org.nextgen.launcher.features.gestures.GestureDispatcher
 import org.nextgen.launcher.features.gestures.GestureRecognizer
 import org.nextgen.launcher.features.gestures.GestureType
+import org.nextgen.launcher.features.gestures.SwipeAction
 import org.nextgen.launcher.features.profiles.DefaultProfiles
 import org.nextgen.launcher.features.search.SearchResultType
 import org.nextgen.launcher.features.settings.LauncherUiState
 import org.nextgen.launcher.features.settings.SettingsActions
+import org.nextgen.launcher.features.themes.ThemeMode
 import org.nextgen.launcher.features.widgets.WidgetManager
 import org.nextgen.launcher.features.workspace.DragAction
 import org.nextgen.launcher.features.workspace.LayoutState
 import org.nextgen.launcher.features.workspace.WorkspaceLayoutManager
+import org.nextgen.launcher.notifications.NotificationDotsService
 import org.nextgen.launcher.ui.AppDrawerView
 import org.nextgen.launcher.ui.AppIconView
 import org.nextgen.launcher.ui.CommandPaletteView
 import org.nextgen.launcher.ui.DockView
 import org.nextgen.launcher.ui.DragLayer
+import org.nextgen.launcher.ui.FavouritesView
 import org.nextgen.launcher.ui.FolderView
 import org.nextgen.launcher.ui.HiddenAppsView
 import org.nextgen.launcher.ui.HomeContent
@@ -100,6 +117,8 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         private set
     lateinit var dock: DockView
         private set
+    lateinit var favourites: FavouritesView
+        private set
     lateinit var drawer: AppDrawerView
         private set
     lateinit var search: SearchOverlayView
@@ -116,6 +135,8 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         private set
     private lateinit var pageIndicator: PageIndicatorView
     private lateinit var searchBar: LinearLayout
+    private lateinit var taskbar: View
+    private lateinit var taskbarClock: TextClock
     private lateinit var resizeFrame: WidgetResizeView
     private lateinit var undoBar: LinearLayout
     private lateinit var itemViews: HomeItemViews
@@ -127,8 +148,13 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     private var ui = LauncherUiState()
     private var content = HomeContent()
     private var hasExtraPage = false
+    private var bars = Rect()
+    private var keyboardHeight = 0
+    internal val backup = BackupFlow(this, ::toast)
     private val query = MutableStateFlow("")
     private val hideUndo = Runnable { undoBar.visibility = View.GONE }
+
+    private val homeViews: List<View> by lazy { listOf(workspace, favourites, pageIndicator, taskbar, dock, searchBar, taskbarClock) }
 
     /** Widget id waiting for the bind dialog or the widget's own setup screen. */
     private var pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
@@ -141,17 +167,29 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        // Phones use the portrait layout only; a separate landscape layout is planned.
-        if (resources.configuration.smallestScreenWidthDp < TABLET_WIDTH_DP) {
-            @SuppressLint("SourceLockedOrientationActivity")
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        }
+        app.setLandscape(resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
         pendingWidgetId = savedInstanceState?.getInt(KEY_PENDING_WIDGET, AppWidgetManager.INVALID_APPWIDGET_ID)
             ?: AppWidgetManager.INVALID_APPWIDGET_ID
 
         buildViews()
         observeState()
         onBackPressedDispatcher.addCallback(this) { goBack() } // home is the root, so Back never leaves it
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        dragLayer.cancelDrag()
+        dragLayer.menu.dismiss()
+        resizeFrame.dismiss()
+        app.setLandscape(newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        arrangeHome()
+    }
+
+    private fun applyOrientation() {
+        @SuppressLint("SourceLockedOrientationActivity")
+        val wanted = if (canLockRotation && !ui.settings.allowRotation) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (requestedOrientation != wanted) requestedOrientation = wanted
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -166,7 +204,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         val recognizer = GestureRecognizer(
             this,
             waitForTripleTap = { GestureType.TRIPLE_TAP.actionIn(ui.settings.gestures) != GestureAction.NONE },
-            onGestureDetected = { gestureDispatcher.dispatchAction(it.actionIn(ui.settings.gestures)) }
+            onGestureDetected = ::onGesture
         )
         itemViews = HomeItemViews(this, app.iconEngine, app.widgetManager, ::onItemClick, ::onItemLongClick)
         workspace = WorkspaceView(this).apply {
@@ -175,6 +213,17 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         }
         pageIndicator = PageIndicatorView(this)
         dock = DockView(this)
+        favourites = FavouritesView(this) { letter ->
+            openOnly(drawer)
+            drawer.showLetter(letter)
+        }.apply { onEmptySpaceLongClick = ::showHomeMenu }
+        taskbar = View(this)
+        taskbarClock = TextClock(this).apply {
+            textSize = 16f
+            gravity = Gravity.CENTER
+            format12Hour = "h:mm\nEEE d MMM"
+            format24Hour = "HH:mm\nEEE d MMM"
+        }
         searchBar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(text(15f).apply {
@@ -207,11 +256,14 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         resizeFrame = WidgetResizeView(this)
         undoBar = buildUndoBar()
 
-        dragLayer = DragLayer(this, workspace, dock, recognizer, this)
+        dragLayer = DragLayer(this, workspace, dock, favourites, recognizer, this)
         dragLayer.addView(workspace, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        dragLayer.addView(favourites, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        dragLayer.addView(taskbar, FrameLayout.LayoutParams(MATCH_PARENT, 0, Gravity.BOTTOM))
         dragLayer.addView(pageIndicator, FrameLayout.LayoutParams(MATCH_PARENT, dp(20), Gravity.BOTTOM))
         dragLayer.addView(dock, FrameLayout.LayoutParams(MATCH_PARENT, dp(DOCK_DP), Gravity.BOTTOM))
         dragLayer.addView(searchBar, FrameLayout.LayoutParams(MATCH_PARENT, dp(SEARCH_DP), Gravity.BOTTOM))
+        dragLayer.addView(taskbarClock, FrameLayout.LayoutParams(dp(CLOCK_DP), dp(DOCK_DP), Gravity.BOTTOM or Gravity.RIGHT))
         dragLayer.addView(resizeFrame, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         for (overlay in overlays) {
             overlay.onOpenChanged = ::onOverlaysChanged
@@ -225,31 +277,56 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         palette.onKeyboardWanted = ::showKeyboard
 
         setContentView(dragLayer)
-        applyInsets(Rect(), 0)
+        arrangeHome()
         ViewCompat.setOnApplyWindowInsetsListener(dragLayer) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-            applyInsets(Rect(bars.left, bars.top, bars.right, bars.bottom), keyboard)
+            this.bars = Rect(bars.left, bars.top, bars.right, bars.bottom)
+            keyboardHeight = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            arrangeHome()
             WindowInsetsCompat.CONSUMED
         }
     }
 
-    private fun applyInsets(bars: Rect, keyboard: Int) {
-        fun View.margins(left: Int, top: Int, right: Int, bottom: Int) {
-            (layoutParams as FrameLayout.LayoutParams).setMargins(left, top, right, bottom)
-            requestLayout()
+    /**
+     * Positions the home screen. Upright, the dock sits above the search bar. Sideways and on large screens
+     * they share one bar, which saves height; large screens also get a background and a clock, like a taskbar.
+     */
+    private fun arrangeHome() {
+        fun View.place(left: Int, top: Int, right: Int, bottom: Int, width: Int = MATCH_PARENT) {
+            val lp = layoutParams as FrameLayout.LayoutParams
+            if (lp.leftMargin == left && lp.topMargin == top && lp.rightMargin == right && lp.bottomMargin == bottom && lp.width == width) return
+            lp.width = width
+            lp.setMargins(left, top, right, bottom)
+            layoutParams = lp
         }
+        val isList = ui.isListHome
+        val isTaskbar = !isList && DesktopModeManager.usesTaskbar(resources.configuration)
+        val sharedBar = !isList && (ui.isLandscape || isTaskbar)
+        for (view in listOf<View>(workspace, dock, pageIndicator)) view.visibility = if (isList) View.GONE else View.VISIBLE
+        favourites.visibility = if (isList) View.VISIBLE else View.GONE
+        for (view in listOf(taskbar, taskbarClock)) view.visibility = if (isTaskbar) View.VISIBLE else View.GONE
+
         val side = dp(12)
-        var bottom = bars.bottom + dp(10)
-        searchBar.margins(bars.left + side, 0, bars.right + side, bottom)
-        bottom += dp(SEARCH_DP) + dp(8)
-        dock.margins(bars.left + side, 0, bars.right + side, bottom)
-        bottom += dp(DOCK_DP) + dp(2)
-        pageIndicator.margins(0, 0, 0, bottom)
-        undoBar.margins(0, 0, 0, bottom)
+        var bottom = bars.bottom + dp(if (sharedBar) 6 else 10)
+        if (sharedBar) {
+            val clock = if (isTaskbar) dp(CLOCK_DP) else 0
+            searchBar.place(bars.left + side, 0, 0, bottom + dp(DOCK_DP - SEARCH_DP) / 2, width = dp(SHARED_SEARCH_DP))
+            dock.place(bars.left + side + dp(SHARED_SEARCH_DP) + side, 0, bars.right + side + clock, bottom)
+            taskbarClock.place(0, 0, bars.right + side, bottom, width = dp(CLOCK_DP))
+            bottom += dp(DOCK_DP) + dp(4)
+            taskbar.layoutParams = (taskbar.layoutParams as FrameLayout.LayoutParams).apply { height = bottom }
+        } else {
+            searchBar.place(bars.left + side, 0, bars.right + side, bottom)
+            bottom += dp(SEARCH_DP) + dp(8)
+            dock.place(bars.left + side, 0, bars.right + side, bottom)
+            if (!isList) bottom += dp(DOCK_DP) + dp(2)
+        }
+        pageIndicator.place(0, 0, 0, bottom)
+        undoBar.place(0, 0, 0, bottom, width = WRAP_CONTENT)
+        favourites.place(bars.left, bars.top + dp(8), bars.right, bottom)
         bottom += dp(20)
-        workspace.margins(bars.left, bars.top + dp(8), bars.right, bottom)
-        for (overlay in overlays) overlay.applyInsets(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard))
+        workspace.place(bars.left, bars.top + dp(8), bars.right, bottom)
+        for (overlay in overlays) overlay.applyInsets(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboardHeight))
         dragLayer.applyInsets(bars.left, bars.top, bars.right, bars.bottom)
     }
 
@@ -285,6 +362,8 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
             background = ripple(theme, radiusPx = dp(24))
         }
         (searchBar.getChildAt(1) as ImageView).setColorFilter(theme.textPrimary)
+        taskbar.setBackgroundColor(theme.background.withAlpha(0xB3))
+        taskbarClock.setTextColor(theme.textPrimary)
         undoBar.background = rounded(theme.surface, dp(24), theme.cardBorder)
         (undoBar.getChildAt(0) as android.widget.TextView).setTextColor(theme.textPrimary)
         (undoBar.getChildAt(1) as android.widget.TextView).setTextColor(theme.primary)
@@ -295,7 +374,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         resizeFrame.dismiss()
         // Overlays are slightly translucent; only the wallpaper should show through them.
         val homeAlpha = if (overlays.any { it.isOpen && it != folder }) 0f else 1f
-        for (view in listOf<View>(workspace, pageIndicator, dock, searchBar)) {
+        for (view in homeViews) {
             view.animate().cancel()
             if (ui.reducedMotion) view.alpha = homeAlpha else view.animate().alpha(homeAlpha).setDuration(160).start()
         }
@@ -314,7 +393,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     /** Screen readers should only see the topmost layer. */
     private fun updateAccessibility() {
         val top: View? = if (dragLayer.menu.isShowing) dragLayer.menu else overlays.lastOrNull { it.isOpen }
-        for (view in listOf<View>(workspace, pageIndicator, dock, searchBar) + overlays) {
+        for (view in homeViews + overlays) {
             view.importantForAccessibility =
                 if (top == null || view == top) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                 else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -332,21 +411,32 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     private fun observeState() {
         lifecycleScope.launch {
             app.uiState.collect { state ->
+                if (state.isListHome != ui.isListHome || state.isLandscape != ui.isLandscape) {
+                    dragLayer.cancelDrag() // the item may not exist in the other layout
+                    hideUndo.run()
+                }
                 ui = state
+                app.iconEngine.usePack(state.settings.iconPack)
+                applyOrientation()
                 applyTheme()
-                if (app.isLayoutReady.value) layouts.fitToGrid(state.settings.gridColumns, state.settings.gridRows)
+                arrangeHome()
+                fitLayout()
                 refreshHome()
                 drawer.submitApps(app.drawerApps())
             }
         }
         lifecycleScope.launch {
             combine(app.isLayoutReady, layouts.state, app.appRepository.appsFlow) { ready, _, _ -> ready }.collect { ready ->
-                if (ready) refreshHome()
+                if (ready) {
+                    fitLayout()
+                    refreshHome()
+                }
             }
         }
         lifecycleScope.launch {
             combine(app.appRepository.appsFlow, app.appRepository.hiddenAppsFlow) { _, hidden -> hidden }.collect { hidden ->
                 drawer.submitApps(app.drawerApps())
+                if (ui.isListHome) refreshHome()
                 if (hiddenApps.isOpen) hiddenApps.submit(hidden)
             }
         }
@@ -358,12 +448,22 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         }
     }
 
+    private fun fitLayout() {
+        if (!app.isLayoutReady.value) return
+        app.selectLayout(ui)
+        if (!ui.isListHome) layouts.fitToGrid(ui.columns, ui.rows)
+    }
+
     private fun refreshHome(draggedItemId: String? = content.draggedItemId) {
         content = HomeContent(app.appRepository.appsFlow.value, ui, draggedItemId)
         if (!app.isLayoutReady.value) return
         val state = layouts.state.value
-        workspace.bind(state, content, itemViews, hasExtraPage)
-        dock.bind(state.dock, content, itemViews)
+        if (ui.isListHome) {
+            favourites.bind(state.dock, DrawerController.alphabetIndex(app.drawerApps()).keys.sorted(), content, itemViews)
+        } else {
+            workspace.bind(state, content, itemViews, hasExtraPage)
+            dock.bind(state.dock, content, itemViews)
+        }
         itemViews.forgetWidgetsExcept(state.items.filterIsInstance<WorkspaceItem.Widget>().map { it.appWidgetId }.toSet())
         folder.folderId?.let { id ->
             val open = state.find(id) as? WorkspaceItem.Folder
@@ -406,6 +506,10 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         val entries = buildList {
             if (item is WorkspaceItem.AppIcon) addAll(appEntries(content.appFor(item)))
             if (item is WorkspaceItem.Widget && !locked) add(MenuEntry(R.drawable.ic_resize, "Resize") { resize(item) })
+            // Apps inside a folder can't be swiped on their own.
+            if (item is WorkspaceItem.AppIcon && !locked && layouts.state.value.find(item.id) != null) {
+                add(MenuEntry(R.drawable.ic_swipe, "Swipe up action") { chooseSwipeAction(item) })
+            }
             if (!locked) add(MenuEntry(R.drawable.ic_remove, "Remove from home") { onRemove(item) })
         }
         if (entries.isEmpty()) return toast("The layout is locked")
@@ -416,7 +520,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         val locked = ui.settings.layoutLocked || target.isHidden
         val item = WorkspaceLayoutManager.iconFor(target)
         val entries = buildList {
-            if (!locked) add(MenuEntry(R.drawable.ic_add, "Add to home") { addToHome(item) })
+            if (!locked) add(MenuEntry(R.drawable.ic_add, if (ui.isListHome) "Add to favourites" else "Add to home") { addToHome(item) })
             addAll(appEntries(target))
         }
         dragLayer.showMenu(visual.boundsIn(dragLayer), entries, item.takeIf { !locked }, visual, isNew = true)
@@ -445,8 +549,71 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         }
     }
 
+    private fun chooseSwipeAction(item: WorkspaceItem.AppIcon) {
+        val actions = GestureAction.entries - GestureAction.NONE
+        val current = SwipeAction.decode(item.swipeUp)
+        val titles = listOf("Same as the home screen", "Open an app…") + actions.map { it.displayName }
+        val selected = when (current) {
+            null -> 0
+            is SwipeAction.OpenApp -> 1
+            is SwipeAction.Run -> 2 + actions.indexOf(current.action)
+        }
+        fun save(action: SwipeAction?) {
+            layouts.updateItem(item.copy(swipeUp = action?.encode()))
+        }
+        choose("Swipe up on ${content.appFor(item).displayLabel}", titles, selected) { which ->
+            when (which) {
+                0 -> save(null)
+                1 -> {
+                    val apps = app.visibleApps()
+                    choose("Open which app?", apps.map { it.displayLabel }, apps.indexOfFirst { (current as? SwipeAction.OpenApp)?.appId == it.id }) {
+                        save(SwipeAction.OpenApp(apps[it].id))
+                    }
+                }
+                else -> save(SwipeAction.Run(actions[which - 2]))
+            }
+        }
+    }
+
+    private fun choose(title: String, options: List<String>, selected: Int = -1, onSelect: (Int) -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(options.toTypedArray(), selected) { dialog, which ->
+                dialog.dismiss()
+                onSelect(which)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun suggestFolders() {
+        val placed = layouts.state.value.items.plus(layouts.state.value.dock).filterIsInstance<WorkspaceItem.Folder>()
+            .flatMap { it.items }.map { AppInfo.idOf(it.packageName, it.activityName, it.userSerial) }.toSet()
+        val folders = FolderManager().generateSmartFolderSuggestions(app.visibleApps().filter { it.id !in placed })
+        if (folders.isEmpty()) return toast("There aren't enough similar apps to group")
+        val picked = BooleanArray(folders.size) { true }
+        AlertDialog.Builder(this)
+            .setTitle("Add folders on a new page")
+            .setMultiChoiceItems(folders.map { "${it.title} (${it.items.size} apps)" }.toTypedArray(), picked) { _, which, on -> picked[which] = on }
+            .setPositiveButton("Add") { _, _ ->
+                val page = layouts.state.value.pageCount
+                val chosen = folders.filterIndexed { i, _ -> picked[i] }
+                when {
+                    chosen.isEmpty() -> Unit
+                    layouts.addAllToNewPages(chosen, ui.columns, ui.rows) -> workspace.snapToPage(page)
+                    else -> toast("There's no room for another page")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun addToHome(item: WorkspaceItem) {
-        val page = layouts.addToFirstVacant(item, workspace.currentPage, ui.settings.gridColumns, ui.settings.gridRows)
+        if (ui.isListHome) {
+            if (layouts.addToDock(item, dockCapacity)) closeOverlays() else toast("Favourites are full. Remove one first.")
+            return
+        }
+        val page = layouts.addToFirstVacant(item, workspace.currentPage, ui.columns, ui.rows)
         closeOverlays()
         workspace.snapToPage(page)
     }
@@ -477,22 +644,27 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
 
     private fun showHomeMenu() {
         val locked = ui.settings.layoutLocked
+        val isList = ui.isListHome
         val page = workspace.currentPage
         val entries = buildList {
-            if (!locked) add(MenuEntry(R.drawable.ic_widgets, "Widgets", ::openWidgetPicker))
+            if (!locked && !isList) {
+                add(MenuEntry(R.drawable.ic_widgets, "Widgets", ::openWidgetPicker))
+                add(MenuEntry(R.drawable.ic_folder, "Suggest folders", ::suggestFolders))
+            }
             add(MenuEntry(R.drawable.ic_wallpaper, "Wallpaper", ::chooseWallpaper))
             add(MenuEntry(R.drawable.ic_settings, "Launcher settings", ::onOpenSettings))
-            if (!locked && layouts.state.value.pageCount < WorkspaceLayoutManager.MAX_PAGES) {
+            if (!locked && !isList && layouts.state.value.pageCount < WorkspaceLayoutManager.MAX_PAGES) {
                 add(MenuEntry(R.drawable.ic_add, "Add page") {
                     layouts.addPage()
                     workspace.snapToPage(workspace.pageCount - 1)
                 })
             }
-            if (!locked && layouts.state.value.pageCount > 1) {
+            if (!locked && !isList && layouts.state.value.pageCount > 1) {
                 add(MenuEntry(R.drawable.ic_remove, "Remove this page") { if (layouts.removePage(page)) showUndo() })
             }
         }
-        val centre = Rect(workspace.left, workspace.top, workspace.right, workspace.bottom).apply { inset(width() / 2, height() / 2) }
+        val area: View = if (isList) favourites else workspace
+        val centre = Rect(area.left, area.top, area.right, area.bottom).apply { inset(width() / 2, height() / 2) }
         dragLayer.showMenu(centre, entries)
     }
 
@@ -500,7 +672,8 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     // region DragLayer.Host
 
     override val layoutState: LayoutState get() = layouts.state.value
-    override val dockCapacity: Int get() = ui.settings.dockColumns
+    override val dockCapacity: Int get() = ui.dockCapacity
+    override val isListHome: Boolean get() = ui.isListHome
     override val theme get() = ui.theme
     override val isHomeExposed: Boolean get() = app.isLayoutReady.value && overlays.none { it.isOpen } && !resizeFrame.isShowing
 
@@ -538,8 +711,8 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
 
     private fun openWidgetPicker() {
         widgetPicker.open()
-        val columns = ui.settings.gridColumns
-        val rows = ui.settings.gridRows
+        val columns = ui.columns
+        val rows = ui.rows
         val page = workspace.currentPageView
         val (cellW, cellH) = page.cellWidth to page.cellHeight
         lifecycleScope.launch {
@@ -623,7 +796,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         val page = workspace.currentPageView
         addToHome(
             app.widgetManager.createWidgetModel(
-                id, info, page.cellWidth, page.cellHeight, ui.settings.gridColumns, ui.settings.gridRows
+                id, info, page.cellWidth, page.cellHeight, ui.columns, ui.rows
             )
         )
     }
@@ -639,11 +812,21 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         val bounds = page.cellBounds(current.position).apply { offset(workspace.left.toFloat(), workspace.top.toFloat()) }
         resizeFrame.show(
             bounds, current.position.spanX, current.position.spanY, page.cellWidth, page.cellHeight, ui.theme.primary
-        ) { w, h -> layouts.resize(item.id, w, h, ui.settings.gridColumns, ui.settings.gridRows) }
+        ) { w, h -> layouts.resize(item.id, w, h, ui.columns, ui.rows) }
     }
 
     // endregion
     // region Gestures, commands and settings
+
+    private fun onGesture(type: GestureType) {
+        val swipe = if (type == GestureType.SWIPE_UP) SwipeAction.decode((dragLayer.touchedItem as? WorkspaceItem.AppIcon)?.swipeUp) else null
+        when (swipe) {
+            null -> gestureDispatcher.dispatchAction(type.actionIn(ui.settings.gestures))
+            is SwipeAction.Run -> gestureDispatcher.dispatchAction(swipe.action)
+            is SwipeAction.OpenApp ->
+                app.visibleApps().firstOrNull { it.id == swipe.appId }?.let(::launch) ?: toast("That app isn't available right now")
+        }
+    }
 
     override fun onOpenAppDrawer() = openOnly(drawer)
     override fun onOpenSearch() = openOnly(search)
@@ -739,6 +922,71 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         }
     }
 
+    override val canLockRotation: Boolean get() = resources.configuration.smallestScreenWidthDp < TABLET_WIDTH_DP
+    override val areNotificationDotsAllowed: Boolean
+        get() = packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
+    override val iconPacks: List<Pair<String, String>> get() = app.iconEngine.installedPacks().map { it.packageName to it.label }
+
+    override fun openNotificationAccess() = openSystemScreen(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+                Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                ComponentName(this, NotificationDotsService::class.java).flattenToString()
+            )
+        } else {
+            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        }
+    )
+
+    /** Backups contain and replace the hidden apps and their lock, so they are protected by the same lock. */
+    private fun unlockBackups(subtitle: String, then: () -> Unit) {
+        lifecycleScope.launch {
+            if (app.preferencesManager.settings.first().lockHiddenApps) unlock(subtitle, then) else then()
+        }
+    }
+
+    override fun createBackup() = unlockBackups("Saves your setup, including hidden apps", backup::create)
+    override fun restoreBackup() = unlockBackups("Replaces your setup, including hidden apps", backup::restore)
+
+    override fun addAutomationRule() {
+        val levels = listOf(10, 15, 20, 30, 50)
+        choose("When", listOf("At a time of day", "When charging starts", "When charging stops", "When the battery is low")) { which ->
+            when (which) {
+                0 -> TimePickerDialog(
+                    this, { _, hour, minute -> chooseRuleAction(AutomationTrigger.Time(hour, minute)) }, 22, 0, DateFormat.is24HourFormat(this)
+                ).show()
+                1 -> chooseRuleAction(AutomationTrigger.Charging(true))
+                2 -> chooseRuleAction(AutomationTrigger.Charging(false))
+                else -> choose("Below", levels.map { "$it%" }) { chooseRuleAction(AutomationTrigger.BatteryBelow(levels[it])) }
+            }
+        }
+    }
+
+    private fun chooseRuleAction(trigger: AutomationTrigger) {
+        val profiles = app.profileManager.getAllProfiles() - DefaultProfiles.PRIVATE
+        val options = profiles.map { "Switch to ${it.name}" to AutomationAction.SwitchProfile(it.id) } +
+            ThemeMode.entries.map { "Theme: ${it.title}" to AutomationAction.SetTheme(it.name) }
+        choose("Do this", options.map { it.first }) { which ->
+            updateRules { it + AutomationRule(trigger, options[which].second) }
+        }
+    }
+
+    override fun editAutomationRule(rule: AutomationRule) =
+        choose(rule.trigger.title, listOf(if (rule.isEnabled) "Turn off" else "Turn on", "Delete")) { which ->
+            updateRules { rules ->
+                if (which == 1) rules.filter { it.id != rule.id }
+                else rules.map { if (it.id == rule.id) it.copy(isEnabled = !rule.isEnabled) else it }
+            }
+        }
+
+    private fun updateRules(change: (List<AutomationRule>) -> List<AutomationRule>) {
+        lifecycleScope.launch {
+            app.preferencesManager.update {
+                it.copy(automationRules = AutomationRules.encode(change(AutomationRules.decode(it.automationRules))))
+            }
+        }
+    }
+
     override fun chooseWallpaper() = openSystemScreen(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Wallpaper"))
 
     override fun chooseDefaultLauncher() {
@@ -815,7 +1063,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         if (!wasCovered) workspace.snapToPage(0)
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = app.desktopModeManager.handleKeyEvent(
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = DesktopModeManager.handleKeyEvent(
         event = event,
         onOpenSearch = ::onOpenSearch,
         onOpenCommandPalette = ::onOpenCommandPalette,
@@ -854,6 +1102,8 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         const val TABLET_WIDTH_DP = 600
         const val DOCK_DP = 76
         const val SEARCH_DP = 48
+        const val SHARED_SEARCH_DP = 200
+        const val CLOCK_DP = 110
         const val UNDO_MS = 5000L
     }
 }

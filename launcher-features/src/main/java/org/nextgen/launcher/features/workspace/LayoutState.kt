@@ -44,6 +44,7 @@ data class LayoutState(
                     .putOpt("customLabel", item.customLabel)
                     .put("isWorkProfile", item.isWorkProfile)
                     .put("userSerial", item.userSerial)
+                    .putOpt("swipeUp", item.swipeUp)
                 is WorkspaceItem.Folder -> json.put("type", "FOLDER")
                     .put("title", item.title)
                     .put("children", JSONArray(item.items.map(::encode)))
@@ -80,7 +81,8 @@ data class LayoutState(
                     label = json.getString("label"),
                     customLabel = if (json.has("customLabel")) json.getString("customLabel") else null,
                     isWorkProfile = json.optBoolean("isWorkProfile", false),
-                    userSerial = json.optLong("userSerial", AppInfo.OWNER)
+                    userSerial = json.optLong("userSerial", AppInfo.OWNER),
+                    swipeUp = if (json.has("swipeUp")) json.getString("swipeUp") else null
                 )
                 "FOLDER" -> WorkspaceItem.Folder(
                     id = id,

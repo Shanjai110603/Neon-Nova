@@ -9,7 +9,7 @@ import org.nextgen.launcher.core.model.WorkspaceItem
 /**
  * Row of favourite apps and folders that stays visible on every page.
  */
-class DockView(context: Context) : LinearLayout(context) {
+class DockView(context: Context) : LinearLayout(context), DropRow {
 
     private var items: List<WorkspaceItem> = emptyList()
     private var normalColor = 0
@@ -27,16 +27,17 @@ class DockView(context: Context) : LinearLayout(context) {
         for (item in dock) addView(views.create(item, content, showLabel = false), LayoutParams(0, MATCH_PARENT, 1f))
     }
 
-    fun viewFor(itemId: String): View? = items.indexOfFirst { it.id == itemId }.takeIf { it >= 0 }?.let(::getChildAt)
+    override fun viewFor(itemId: String): View? = items.indexOfFirst { it.id == itemId }.takeIf { it >= 0 }?.let(::getChildAt)
 
-    /** Fractional slot under [x], where 1.5 is the middle of the second icon. */
-    fun slotAt(x: Float): Float {
+    override fun itemViewAt(x: Float, y: Float): View? = (0 until childCount).map(::getChildAt)
+        .firstOrNull { it.visibility == VISIBLE && x >= it.left && x < it.right && y >= 0 && y < height }
+
+    override fun slotAt(x: Float, y: Float): Float {
         val slotWidth = (width - paddingLeft - paddingRight).toFloat() / items.size.coerceAtLeast(1)
         return ((x - paddingLeft) / slotWidth).coerceIn(0f, items.size.toFloat())
     }
 
-    /** Tints the dock while an item hovers over it. */
-    fun showHighlight(color: Int?) {
+    override fun showHighlight(color: Int?) {
         background = rounded(color ?: normalColor, dp(28))
     }
 }
