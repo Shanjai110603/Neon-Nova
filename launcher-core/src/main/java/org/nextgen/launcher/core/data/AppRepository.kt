@@ -1,5 +1,7 @@
 package org.nextgen.launcher.core.data
 
+import java.util.concurrent.ConcurrentHashMap
+import android.graphics.drawable.Drawable
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -53,6 +55,9 @@ interface AppRepository {
     /** Long-press shortcuts. Empty unless this app is the default launcher. */
     fun getShortcuts(app: AppInfo): List<ShortcutInfo>
     fun launchShortcut(packageName: String, shortcutId: String, userSerial: Long): Boolean
+
+    /** Picture of a pinned shortcut, or null when it is no longer available. */
+    fun getShortcutIcon(packageName: String, shortcutId: String, userSerial: Long): Drawable?
 
     /** Hidden apps, custom labels and launch counts, for backups. */
     fun exportState(): JSONObject
@@ -239,6 +244,25 @@ class DefaultAppRepository(
         true
     } catch (_: Exception) {
         false
+    }
+
+    private val shortcutIcons = ConcurrentHashMap<String, Drawable>()
+
+    override fun getShortcutIcon(packageName: String, shortcutId: String, userSerial: Long): Drawable? {
+        val key = "$packageName/$shortcutId#$userSerial"
+        shortcutIcons[key]?.let { return it }
+        val user = userFor(userSerial) ?: return null
+        return try {
+            val query = LauncherApps.ShortcutQuery().setPackage(packageName).setShortcutIds(listOf(shortcutId))
+                .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+            launcherApps.getShortcuts(query, user)?.firstOrNull()
+                ?.let { launcherApps.getShortcutIconDrawable(it, 0) }
+                ?.also { shortcutIcons[key] = it }
+        } catch (_: SecurityException) {
+            null // not the default launcher
+        } catch (_: IllegalStateException) {
+            null // profile is locked
+        }
     }
 
     override fun exportState(): JSONObject = store.export()

@@ -5,15 +5,12 @@ plugins {
 
 android {
     namespace = "org.nextgen.launcher.features"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 26
     }
 
-    buildFeatures {
-        androidResources = false
-    }
 
     testOptions {
         unitTests.isReturnDefaultValues = true

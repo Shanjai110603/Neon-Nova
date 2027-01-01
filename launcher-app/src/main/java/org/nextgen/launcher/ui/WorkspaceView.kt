@@ -10,6 +10,7 @@ import android.widget.OverScroller
 import kotlin.math.abs
 import org.nextgen.launcher.core.model.ItemPosition
 import org.nextgen.launcher.features.workspace.LayoutState
+import org.nextgen.launcher.features.workspace.PageEffect
 
 /**
  * Horizontally paged home screen.
@@ -31,6 +32,7 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
         private set
     val pageCount: Int get() = childCount
     var reducedMotion = false
+    private var effect = PageEffect.SLIDE
 
     var onPageChanged: () -> Unit = {}
     var onEmptySpaceLongClick: () -> Unit = {}
@@ -44,12 +46,14 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
             removeAllViews()
         }
         reducedMotion = content.ui.reducedMotion
+        effect = if (reducedMotion) PageEffect.SLIDE else PageEffect.of(content.ui.settings.pageEffect)
         val wanted = layout.pageCount + if (extraPage) 1 else 0
         while (childCount > wanted) removeViewAt(childCount - 1)
         while (childCount < wanted) addView(newPage())
         val byPage = layout.items.groupBy { it.position.pageIndex }
         for (i in 0 until childCount) (getChildAt(i) as WorkspacePageView).bind(byPage[i].orEmpty(), content, views)
         if (currentPage >= childCount) snapToPage(childCount - 1, animate = false)
+        posePages()
         updateAccessibility()
         onPageChanged()
     }
@@ -73,6 +77,28 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
         }
         updateAccessibility()
         onPageChanged()
+    }
+
+    private fun posePages() {
+        if (width == 0) return
+        for (i in 0 until childCount) {
+            val page = getChildAt(i)
+            val offset = (i * width - scrollX) / width.toFloat()
+            val pose = effect.pose(offset)
+            page.alpha = pose.alpha
+            page.scaleX = pose.scale
+            page.scaleY = pose.scale
+            page.translationX = pose.shift * width
+            page.rotationY = pose.rotation
+            page.cameraDistance = width * 8f
+            page.pivotX = if (effect != PageEffect.CUBE) width / 2f else if (offset < 0) width.toFloat() else 0f
+            page.pivotY = height / 2f
+        }
+    }
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        posePages()
     }
 
     /** Only the visible page may be explored by screen readers and keyboards. */
@@ -172,6 +198,7 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         for (i in 0 until childCount) getChildAt(i).layout(i * width, 0, (i + 1) * width, height)
+        posePages()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

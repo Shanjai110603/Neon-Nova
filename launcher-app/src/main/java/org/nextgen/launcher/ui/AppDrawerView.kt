@@ -18,6 +18,7 @@ import kotlin.math.abs
 import org.nextgen.launcher.core.model.AppCategory
 import org.nextgen.launcher.core.model.AppInfo
 import org.nextgen.launcher.features.appdrawer.DrawerController
+import org.nextgen.launcher.features.appdrawer.DrawerSort
 import org.nextgen.launcher.features.appdrawer.DrawerViewMode
 import org.nextgen.launcher.features.icons.IconEngine
 import org.nextgen.launcher.features.settings.LauncherUiState
@@ -54,6 +55,8 @@ class AppDrawerView(
 
     private var allApps: List<AppInfo> = emptyList()
     private var category = AppCategory.ALL
+    /** Set by choosing a letter, which only makes sense in name order. */
+    private var isByLetter = false
     private var downY = 0f
     private var downX = 0f
 
@@ -77,6 +80,10 @@ class AppDrawerView(
     }
 
     fun showLetter(letter: Char) {
+        if (!isByLetter) {
+            isByLetter = true
+            refresh()
+        }
         DrawerController.alphabetIndex(adapter.apps)[letter]?.let { grid.scrollToPositionWithOffset(it, 0) }
     }
 
@@ -123,7 +130,8 @@ class AppDrawerView(
     }
 
     private fun refresh(scrollToTop: Boolean = false) {
-        adapter.submit(DrawerController.filter(allApps, category, searchField.text.toString()))
+        val sort = if (isByLetter) DrawerSort.NAME else DrawerSort.of(ui.settings.drawerSort)
+        adapter.submit(DrawerController.sort(DrawerController.filter(allApps, category, searchField.text.toString()), sort))
         emptyText.visibility = if (adapter.apps.isEmpty()) VISIBLE else GONE
         alphabet.letters = DrawerController.alphabetIndex(adapter.apps).keys.sorted()
         if (scrollToTop) list.scrollToPosition(0)
@@ -133,6 +141,7 @@ class AppDrawerView(
         searchField.text.clear()
         searchField.clearFocus()
         category = AppCategory.ALL
+        isByLetter = false
         buildTabs()
         refresh(scrollToTop = true)
     }
@@ -184,7 +193,7 @@ class AppDrawerView(
                     view.bind(ui.theme, app.displayLabel, trailingText = if (app.isHidden) "Hidden" else if (ui.hasDot(app.packageName, app.userSerial)) "●" else "")
                     view.icon.visibility = VISIBLE
                     view.icon.scaleType = ImageView.ScaleType.FIT_CENTER
-                    icons.loadInto(view.icon, app, ui.iconShape, dp(40))
+                    icons.loadInto(view.icon, app, ui.iconStyle, dp(40))
                     view.icon
                 }
                 is AppIconView -> {

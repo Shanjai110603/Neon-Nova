@@ -30,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.nextgen.launcher.core.data.LauncherSettings
 import org.nextgen.launcher.core.model.AppCategory
+import org.nextgen.launcher.core.model.ItemPosition
 import org.nextgen.launcher.core.model.WorkspaceItem
 import org.nextgen.launcher.features.automation.AutomationAction
 import org.nextgen.launcher.features.automation.AutomationRule
@@ -631,6 +632,48 @@ class LauncherActivityTest {
         System.getProperty("screenshots")?.let { shoot(File(it), "tablet-taskbar") }
     }
 
+    @Test
+    fun searchBarCanBeHiddenAndDrawerSortedByUse() {
+        loadApps()
+        update { it.copy(showSearchBar = false, drawerSort = "NEWEST") }
+        layoutPass()
+        assertFalse("Search" in texts(activity.dragLayer))
+        val newest = app.fakeApps.appsFlow.value.last()
+        app.fakeApps.load(*app.fakeApps.appsFlow.value.map { if (it.id == newest.id) it.copy(firstInstallTime = 5) else it }.toTypedArray())
+        waitFor("newest first") { activity.drawer.shownApps.firstOrNull()?.id == newest.id }
+        activity.onOpenAppDrawer()
+        activity.drawer.showLetter('C')
+        assertEquals(activity.drawer.shownApps.map { it.displayLabel.lowercase() }.sorted(), activity.drawer.shownApps.map { it.displayLabel.lowercase() })
+    }
+
+    @Test
+    fun pinnedShortcutIsAddedOnceThereIsRoom() {
+        loadApps()
+        fun shortcut(id: String) = WorkspaceItem.Shortcut(id, ItemPosition(0, 0, 0), "com.browser", id, "News page")
+        assertTrue(runBlocking { app.hasRoomForShortcut() })
+        app.addShortcut(shortcut("one"))
+        assertEquals("one", (layout.find("one") as WorkspaceItem.Shortcut).shortcutId)
+        waitFor("icon on home") { "News page" in texts(activity.workspace) }
+        update { it.copy(layoutLocked = true) }
+        assertFalse(runBlocking { app.hasRoomForShortcut() })
+        update { it.copy(layoutLocked = false, homeStyle = "LIST") }
+        app.addShortcut(shortcut("two"))
+        assertTrue(layout.dock.any { it.id == "two" })
+    }
+
+    @Test
+    fun searchOffersUnitsSettingsAndWeb() {
+        activity.onOpenSearch()
+        activity.search.field.setText("10 km to miles")
+        waitFor("conversion") { activity.search.results.firstOrNull()?.title == "= 6.213712 mi" }
+        assertEquals("Find in the app store", activity.search.results.last().title)
+        activity.search.field.setText("gestures")
+        waitFor("section") { activity.search.results.firstOrNull()?.title == "Gestures" }
+        activity.search.results.first().onClick(activity)
+        assertTrue(activity.settings.isOpen)
+        assertEquals(SettingsCategory.GESTURES, activity.settings.category)
+    }
+
     /** Writes PNGs for a person to look at when -Dscreenshots=<dir> is given. */
     @Test
     fun screenshots() {
@@ -671,12 +714,27 @@ class LauncherActivityTest {
         shoot(dir, "settings-gestures-dark")
         activity.settings.show(SettingsCategory.HOME_SCREEN)
         shoot(dir, "settings-home-dark")
+        activity.settings.show(SettingsCategory.PROFILES)
+        shoot(dir, "settings-profiles-dark")
         activity.settings.close()
         app.notificationDots.value = setOf(LauncherUiState.dotKey("com.phone", 0), LauncherUiState.dotKey("com.messages", 0))
         update { it.copy(homeStyle = "LIST", themeMode = "DARK") }
         shoot(dir, "home-list")
         update { it.copy(homeStyle = "GRID", themeMode = "LIGHT", allowRotation = true) }
         shoot(dir, "home-dots")
+        val real = listOf(
+            "android.dialer" to "Phone", "android.messaging" to "Messages", "android.chrome" to "Chrome", "android.camera" to "Camera",
+            "android.calendar" to "Calendar", "android.deskclock" to "Clock", "android.calculator2" to "Calculator", "android.contacts" to "Contacts",
+            "android.settings" to "Settings", "android.email" to "Email", "google.android.apps.maps" to "Maps", "android.music" to "Music",
+            "android.documentsui" to "Files", "google.android.apps.photos" to "Photos", "android.vending" to "Store", "chess" to "Chess"
+        )
+        app.fakeApps.load(*real.mapIndexed { i, (name, label) -> testApp(name, color = apps[i % apps.size].let { a -> (a.icon as android.graphics.drawable.ColorDrawable).color }).copy(label = label) }.toTypedArray())
+        activity.onOpenAppDrawer()
+        update { it.copy(drawerViewMode = "GRID") }
+        for (mode in listOf("DARK", "NEON", "LIGHT")) {
+            update { it.copy(themedIcons = true, themeMode = mode) }
+            shoot(dir, "themed-" + mode.lowercase())
+        }
     }
 
     private fun shoot(dir: File, name: String) {

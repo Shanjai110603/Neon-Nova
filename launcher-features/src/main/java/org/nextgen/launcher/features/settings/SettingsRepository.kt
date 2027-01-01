@@ -7,12 +7,14 @@ import org.nextgen.launcher.core.data.PreferencesManager
 import org.nextgen.launcher.features.automation.AutomationAction
 import org.nextgen.launcher.features.automation.AutomationRule
 import org.nextgen.launcher.features.automation.AutomationRules
+import org.nextgen.launcher.features.appdrawer.DrawerSort
 import org.nextgen.launcher.features.appdrawer.DrawerViewMode
 import org.nextgen.launcher.features.gestures.GestureAction
 import org.nextgen.launcher.features.gestures.GestureType
 import org.nextgen.launcher.features.profiles.DefaultProfiles
 import org.nextgen.launcher.features.themes.IconShape
 import org.nextgen.launcher.features.themes.ThemeMode
+import org.nextgen.launcher.features.workspace.PageEffect
 
 /** Settings that need an activity, a system screen or the user's fingerprint. */
 interface SettingsActions {
@@ -20,6 +22,8 @@ interface SettingsActions {
     val isDefaultLauncher: Boolean
     val isScreenLockAllowed: Boolean
     val areNotificationDotsAllowed: Boolean
+    val areWidgetsPaused: Boolean
+    fun resumeWidgets()
 
     /** False on tablets, which always rotate. */
     val canLockRotation: Boolean
@@ -61,6 +65,7 @@ class SettingsRepository(
                     HomeStyle.entries.map { it.name to it.title }, s.homeStyle
                 ) { v -> save { it.copy(homeStyle = v) } }
             ) + (if (state.isListHome) emptyList() else gridItems(s, actions)) +
+                SettingItem.Toggle("Search bar", "Also holds the All apps button. Gestures still open both.", s.showSearchBar) { v -> save { it.copy(showSearchBar = v) } } +
                 SettingItem.Toggle("Lock layout", "Prevents moving, adding or removing items", s.layoutLocked) { v -> save { it.copy(layoutLocked = v) } } +
                 SettingItem.Toggle(
                     "Notification dots", "Needs notification access. Only which apps have notifications is used, never their text.",
@@ -72,6 +77,10 @@ class SettingsRepository(
                 SettingItem.Choice("Layout", "How apps are arranged", DrawerViewMode.entries.map { it.name to it.title }, s.drawerViewMode) { v ->
                     save { it.copy(drawerViewMode = v) }
                 },
+                SettingItem.Choice(
+                    "Sort by", "Choosing a letter on the side strip always uses name order",
+                    DrawerSort.entries.map { it.name to it.title }, s.drawerSort
+                ) { v -> save { it.copy(drawerSort = v) } },
                 SettingItem.Slider("Columns", "Used by the grid layout", 3..6, s.drawerColumns) { v -> save { it.copy(drawerColumns = v) } }
             )
 
@@ -80,6 +89,9 @@ class SettingsRepository(
                     "Icon pack", if (actions.iconPacks.isEmpty()) "No icon packs are installed" else "Apps missing from the pack keep their own icon",
                     listOf("" to "None") + actions.iconPacks, s.iconPack
                 ) { v -> save { it.copy(iconPack = v) } },
+                SettingItem.Toggle(
+                    "Themed icons", "Recolours app icons to match the launcher theme", s.themedIcons
+                ) { v -> save { it.copy(themedIcons = v) } },
                 SettingItem.Choice("Shape", "Not used for icons from a pack", IconShape.entries.map { it.name to it.title }, s.iconShape) { v ->
                     save { it.copy(iconShape = v) }
                 },
@@ -95,7 +107,11 @@ class SettingsRepository(
                     ThemeMode.entries.map { it.name to it.title },
                     s.themeMode
                 ) { v -> save { it.copy(themeMode = v) } },
-                SettingItem.Action("Wallpaper", "Choose a new wallpaper", actions::chooseWallpaper),
+                SettingItem.Action("Wallpaper", "Choose a new wallpaper", onClick = actions::chooseWallpaper),
+                SettingItem.Choice(
+                    "Page effect", "How home pages move when you swipe", PageEffect.entries.map { it.name to it.title }, s.pageEffect
+                ) { v -> save { it.copy(pageEffect = v) } },
+                SettingItem.Toggle("Hide status bar", "Swipe down from the top edge to see it", s.hideStatusBar) { v -> save { it.copy(hideStatusBar = v) } },
                 SettingItem.Toggle("Reduce motion", "Turns off launcher animations", s.reducedMotion) { v -> save { it.copy(reducedMotion = v) } }
             )
 
@@ -114,12 +130,13 @@ class SettingsRepository(
             )
 
             SettingsCategory.PROFILES -> DefaultProfiles.ALL_DEFAULT_PROFILES.map { profile ->
-                val marker = if (profile == state.profile) "  ✓" else ""
-                SettingItem.Action("${profile.iconEmoji}  ${profile.name}$marker", profile.description) { actions.switchProfile(profile.id) }
+                SettingItem.Action(
+                    profile.name, profile.description, profile.icon, if (profile == state.profile) "Active" else ""
+                ) { actions.switchProfile(profile.id) }
             }
 
             SettingsCategory.PRIVACY -> listOf(
-                SettingItem.Action("Hidden apps", "View and restore apps you have hidden", actions::openHiddenApps),
+                SettingItem.Action("Hidden apps", "View and restore apps you have hidden", onClick = actions::openHiddenApps),
                 SettingItem.Toggle(
                     "Lock hidden apps", "Asks for your fingerprint, face or PIN before showing them",
                     s.lockHiddenApps, actions::setHiddenAppsLock
@@ -130,24 +147,27 @@ class SettingsRepository(
                 SettingItem.Action(rule.trigger.title, describe(rule)) { actions.editAutomationRule(rule) }
             } + SettingItem.Action(
                 "Add a rule", "Rules run while the launcher is in memory, and can be a little late if the phone was asleep",
-                actions::addAutomationRule
+                onClick = actions::addAutomationRule
             )
 
             SettingsCategory.BACKUP -> listOf(
-                SettingItem.Action("Create backup", "Saves layouts, settings, hidden apps and custom names with a passphrase", actions::createBackup),
-                SettingItem.Action("Restore backup", "Replaces your current setup. Widgets from another phone have to be added again.", actions::restoreBackup)
+                SettingItem.Action("Create backup", "Saves layouts, settings, hidden apps and custom names with a passphrase", onClick = actions::createBackup),
+                SettingItem.Action("Restore backup", "Replaces your current setup. Widgets from another phone have to be added again.", onClick = actions::restoreBackup)
             )
 
             SettingsCategory.ABOUT -> listOf(
                 SettingItem.Action(
                     "Default launcher",
                     if (actions.isDefaultLauncher) "This is your default launcher" else "Tap to make this your default launcher",
-                    actions::chooseDefaultLauncher
+                    onClick = actions::chooseDefaultLauncher
                 ),
-                SettingItem.Action("Share diagnostics", "Recent events and memory use. Nothing is sent automatically.", actions::shareDiagnostics),
-                SettingItem.Action("Reset launcher", "Restores default settings and home screen", actions::confirmResetAll),
-                SettingItem.Action("Plugins and AI suggestions", "Not available yet") {},
+                SettingItem.Action("Share diagnostics", "Phone model, recent events and the last crash. Nothing is sent automatically.", onClick = actions::shareDiagnostics),
+                SettingItem.Action("Reset launcher", "Restores default settings and home screen", onClick = actions::confirmResetAll),
                 SettingItem.Action("Version", actions.versionName) {}
+            ) + if (!actions.areWidgetsPaused) emptyList() else listOf(
+                SettingItem.Action(
+                    "Turn widgets back on", "They were paused because the launcher kept crashing at start", onClick = actions::resumeWidgets
+                )
             )
         }
     }

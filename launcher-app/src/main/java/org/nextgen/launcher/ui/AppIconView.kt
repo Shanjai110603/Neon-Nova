@@ -118,7 +118,7 @@ class AppIconView(context: Context) : LinearLayout(context) {
             this.grid = grid
             while (childCount > apps.size) removeViewAt(childCount - 1)
             while (childCount < apps.size) addView(ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER })
-            apps.forEachIndexed { i, app -> icons.loadInto(getChildAt(i) as ImageView, app, ui.iconShape, sizePx) }
+            apps.forEachIndexed { i, app -> icons.loadInto(getChildAt(i) as ImageView, app, ui.iconStyle, sizePx) }
             requestLayout()
         }
 

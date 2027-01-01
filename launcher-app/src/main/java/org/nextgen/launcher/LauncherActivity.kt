@@ -38,6 +38,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +68,7 @@ import org.nextgen.launcher.features.gestures.GestureType
 import org.nextgen.launcher.features.gestures.SwipeAction
 import org.nextgen.launcher.features.profiles.DefaultProfiles
 import org.nextgen.launcher.features.search.SearchResultType
+import org.nextgen.launcher.features.settings.SettingsCategory
 import org.nextgen.launcher.features.settings.LauncherUiState
 import org.nextgen.launcher.features.settings.SettingsActions
 import org.nextgen.launcher.features.themes.ThemeMode
@@ -206,7 +208,12 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
             waitForTripleTap = { GestureType.TRIPLE_TAP.actionIn(ui.settings.gestures) != GestureAction.NONE },
             onGestureDetected = ::onGesture
         )
-        itemViews = HomeItemViews(this, app.iconEngine, app.widgetManager, ::onItemClick, ::onItemLongClick)
+        itemViews = HomeItemViews(
+            this, app.iconEngine, app.widgetManager,
+            shortcutIcon = { app.appRepository.getShortcutIcon(it.packageName, it.shortcutId, it.userSerial) },
+            widgetsPaused = app.crashGuard.widgetsPaused,
+            onClick = ::onItemClick, onLongClick = ::onItemLongClick
+        )
         workspace = WorkspaceView(this).apply {
             onPageChanged = { pageIndicator.show(pageCount, currentPage) }
             onEmptySpaceLongClick = ::showHomeMenu
@@ -263,7 +270,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         dragLayer.addView(pageIndicator, FrameLayout.LayoutParams(MATCH_PARENT, dp(20), Gravity.BOTTOM))
         dragLayer.addView(dock, FrameLayout.LayoutParams(MATCH_PARENT, dp(DOCK_DP), Gravity.BOTTOM))
         dragLayer.addView(searchBar, FrameLayout.LayoutParams(MATCH_PARENT, dp(SEARCH_DP), Gravity.BOTTOM))
-        dragLayer.addView(taskbarClock, FrameLayout.LayoutParams(dp(CLOCK_DP), dp(DOCK_DP), Gravity.BOTTOM or Gravity.RIGHT))
+        dragLayer.addView(taskbarClock, FrameLayout.LayoutParams(dp(CLOCK_DP), dp(DOCK_DP), @Suppress("RtlHardcoded") (Gravity.BOTTOM or Gravity.RIGHT)))
         dragLayer.addView(resizeFrame, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         for (overlay in overlays) {
             overlay.onOpenChanged = ::onOverlaysChanged
@@ -303,6 +310,8 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         val isTaskbar = !isList && DesktopModeManager.usesTaskbar(resources.configuration)
         val sharedBar = !isList && (ui.isLandscape || isTaskbar)
         for (view in listOf<View>(workspace, dock, pageIndicator)) view.visibility = if (isList) View.GONE else View.VISIBLE
+        val hasSearch = ui.settings.showSearchBar
+        searchBar.visibility = if (hasSearch) View.VISIBLE else View.GONE
         favourites.visibility = if (isList) View.VISIBLE else View.GONE
         for (view in listOf(taskbar, taskbarClock)) view.visibility = if (isTaskbar) View.VISIBLE else View.GONE
 
@@ -311,13 +320,13 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         if (sharedBar) {
             val clock = if (isTaskbar) dp(CLOCK_DP) else 0
             searchBar.place(bars.left + side, 0, 0, bottom + dp(DOCK_DP - SEARCH_DP) / 2, width = dp(SHARED_SEARCH_DP))
-            dock.place(bars.left + side + dp(SHARED_SEARCH_DP) + side, 0, bars.right + side + clock, bottom)
+            dock.place(bars.left + side + (if (hasSearch) dp(SHARED_SEARCH_DP) + side else 0), 0, bars.right + side + clock, bottom)
             taskbarClock.place(0, 0, bars.right + side, bottom, width = dp(CLOCK_DP))
             bottom += dp(DOCK_DP) + dp(4)
             taskbar.layoutParams = (taskbar.layoutParams as FrameLayout.LayoutParams).apply { height = bottom }
         } else {
             searchBar.place(bars.left + side, 0, bars.right + side, bottom)
-            bottom += dp(SEARCH_DP) + dp(8)
+            if (hasSearch) bottom += dp(SEARCH_DP) + dp(8)
             dock.place(bars.left + side, 0, bars.right + side, bottom)
             if (!isList) bottom += dp(DOCK_DP) + dp(2)
         }
@@ -385,6 +394,8 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     private fun updateSystemBars() {
         val covered = overlays.any { it.isOpen && it != folder }
         WindowCompat.getInsetsController(window, dragLayer).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (ui.settings.hideStatusBar) hide(WindowInsetsCompat.Type.statusBars()) else show(WindowInsetsCompat.Type.statusBars())
             isAppearanceLightStatusBars = covered && ui.theme.isLight
             isAppearanceLightNavigationBars = covered && ui.theme.isLight
         }
@@ -832,6 +843,11 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     override fun onOpenSearch() = openOnly(search)
     override fun onOpenCommandPalette() = openOnly(palette)
     override fun onOpenSettings() = openOnly(settings)
+    fun openSettings(category: SettingsCategory) {
+        openOnly(settings)
+        settings.show(category)
+    }
+
     override fun openLauncherSettings() = openOnly(settings)
     override fun onSwitchProfile() = switchProfile(app.profileManager.nextProfile().id)
     override fun onActionUnavailable(message: String) = toast(message)
@@ -874,7 +890,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         val profile = app.profileManager.getProfile(id) ?: return
         fun activate() {
             app.profileManager.activate(id)
-            toast("${profile.iconEmoji} ${profile.name}")
+            toast("${profile.name} profile")
         }
         if (profile == DefaultProfiles.PRIVATE) unlock("Opens the Private profile") { activate() } else activate()
     }
@@ -1002,10 +1018,25 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     override fun shareDiagnostics() = openSystemScreen(
         Intent.createChooser(
             Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, app.diagnosticRecorder.generateFullDiagnosticReport()),
+                .putExtra(Intent.EXTRA_TEXT, diagnosticReport()),
             "Share diagnostics"
         )
     )
+
+    private fun diagnosticReport() = buildString {
+        appendLine("Launcher $versionName, Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}")
+        appendLine(app.diagnosticRecorder.generateFullDiagnosticReport())
+        appendLine("Last crash:")
+        appendLine(app.crashGuard.lastCrash ?: "none")
+    }
+
+    override val areWidgetsPaused: Boolean get() = app.crashGuard.widgetsPaused
+
+    override fun resumeWidgets() {
+        app.crashGuard.resumeWidgets()
+        app.saveLayoutNow()
+        toast("Widgets return the next time the launcher starts")
+    }
 
     private fun openSystemScreen(intent: Intent) {
         try {

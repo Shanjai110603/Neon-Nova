@@ -1,17 +1,20 @@
 package org.nextgen.launcher.features.settings
 
+import androidx.annotation.DrawableRes
+import org.nextgen.launcher.features.R
+
 /** Settings sections. A section exists only when everything in it works. */
-enum class SettingsCategory(val title: String, val summary: String, val iconEmoji: String) {
-    HOME_SCREEN("Home screen", "Grid, dock and layout lock", "📱"),
-    APP_DRAWER("App drawer", "Grid or list, columns", "📂"),
-    ICONS("Icons", "Shape, size and labels", "🎨"),
-    APPEARANCE("Appearance", "Theme, wallpaper and motion", "✨"),
-    GESTURES("Gestures", "Swipes, taps, pinches and screen lock", "👆"),
-    PROFILES("Profiles", "Work, Study, Gaming and more", "🎭"),
-    PRIVACY("Privacy", "Hidden apps and app lock", "🛡️"),
-    AUTOMATION("Automation", "Change profile or theme by time, charging or battery", "⏰"),
-    BACKUP("Backup", "Save or restore your setup in an encrypted file", "💾"),
-    ABOUT("About", "Version, default launcher, diagnostics, reset", "ℹ️")
+enum class SettingsCategory(val title: String, val summary: String, @DrawableRes val icon: Int) {
+    HOME_SCREEN("Home screen", "Grid, dock and layout lock", R.drawable.glyph_screen),
+    APP_DRAWER("App drawer", "Grid or list, columns", R.drawable.glyph_grid),
+    ICONS("Icons", "Icon packs, themed icons, shape and size", R.drawable.glyph_shapes),
+    APPEARANCE("Appearance", "Theme, wallpaper and motion", R.drawable.glyph_contrast),
+    GESTURES("Gestures", "Swipes, taps, pinches and screen lock", R.drawable.glyph_touch),
+    PROFILES("Profiles", "Work, Study, Gaming and more", R.drawable.glyph_people),
+    PRIVACY("Privacy", "Hidden apps and app lock", R.drawable.glyph_shield),
+    AUTOMATION("Automation", "Change profile or theme by time, charging or battery", R.drawable.glyph_clock),
+    BACKUP("Backup", "Save or restore your setup in an encrypted file", R.drawable.glyph_archive),
+    ABOUT("About", "Version, default launcher, diagnostics, reset", R.drawable.glyph_info)
 }
 
 sealed class SettingItem {
@@ -45,6 +48,9 @@ sealed class SettingItem {
     data class Action(
         override val title: String,
         override val description: String,
+        @DrawableRes val icon: Int? = null,
+        /** Short status shown at the end of the row. */
+        val status: String = "",
         val onClick: () -> Unit
     ) : SettingItem()
 }

@@ -1,6 +1,9 @@
 package org.nextgen.launcher.features.settings
 
+import androidx.core.graphics.ColorUtils
 import org.nextgen.launcher.core.data.LauncherSettings
+import org.nextgen.launcher.features.icons.IconStyle
+import org.nextgen.launcher.features.icons.IconTint
 import org.nextgen.launcher.features.profiles.ContextualProfile
 import org.nextgen.launcher.features.profiles.DefaultProfiles
 import org.nextgen.launcher.features.themes.IconShape
@@ -30,6 +33,9 @@ data class LauncherUiState(
 
     /** How many items the dock, or the favourites list, can hold. */
     val dockCapacity: Int get() = if (isListHome) MAX_FAVOURITES else settings.dockColumns
+
+    val iconStyle: IconStyle
+        get() = IconStyle(iconShape, if (settings.themedIcons) IconTint(theme.primary, ColorUtils.blendARGB(theme.surfaceVariant, theme.primary, 0.14f)) else null)
 
     fun hasDot(packageName: String, userSerial: Long) = dotKey(packageName, userSerial) in notificationDots
 

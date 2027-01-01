@@ -17,7 +17,8 @@ class LauncherBackupTest {
         gridColumns = 6, gridRows = 7, dockColumns = 4, iconSizeDp = 50, showLabels = false, iconShape = "CIRCLE",
         themeMode = "DARK", activeProfileId = "work", layoutLocked = true, drawerViewMode = "LIST", drawerColumns = 5,
         lockHiddenApps = true, reducedMotion = true, gestures = mapOf("SWIPE_UP" to "NONE"), homeStyle = "LIST",
-        allowRotation = true, landscapeColumns = 8, landscapeRows = 4, iconPack = "com.pack", automationRules = "[1]"
+        allowRotation = true, landscapeColumns = 8, landscapeRows = 4, iconPack = "com.pack", automationRules = "[1]", themedIcons = true,
+            pageEffect = "CUBE", drawerSort = "NEWEST", showSearchBar = false, hideStatusBar = true
     )
     private val layout = LayoutState(
         listOf(WorkspaceItem.AppIcon("a", ItemPosition(0, 1, 1), "com.secret", "Main", "A", swipeUp = "app:x"))

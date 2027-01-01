@@ -181,13 +181,14 @@ class RowView(context: Context) : LinearLayout(context) {
     }
 
     /** Shows a tinted symbol, or nothing when [iconRes] is null. */
-    fun setSymbol(iconRes: Int?, color: Int) {
+    fun setSymbol(iconRes: Int?, color: Int, onPlate: Boolean = false) {
         icon.tag = null // stops a pending app icon from arriving in a recycled row
         icon.visibility = if (iconRes == null) GONE else VISIBLE
         if (iconRes != null) {
             icon.scaleType = ImageView.ScaleType.CENTER
             icon.setImageResource(iconRes)
             icon.setColorFilter(color)
+            icon.background = if (onPlate) rounded(color.withAlpha(0x24), dp(13)) else null
         }
     }
 }

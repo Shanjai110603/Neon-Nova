@@ -46,9 +46,14 @@ import org.nextgen.launcher.features.privacy.PrivacyManager
 import org.nextgen.launcher.features.profiles.DefaultProfiles
 import org.nextgen.launcher.features.profiles.ProfileManager
 import org.nextgen.launcher.features.search.AppSearchProvider
+import org.nextgen.launcher.features.search.AppShortcut
 import org.nextgen.launcher.features.search.CalculatorSearchProvider
+import org.nextgen.launcher.features.search.LauncherSettingsSearchProvider
 import org.nextgen.launcher.features.search.SettingsSearchProvider
+import org.nextgen.launcher.features.search.ShortcutSearchProvider
+import org.nextgen.launcher.features.search.UnitSearchProvider
 import org.nextgen.launcher.features.search.UniversalSearchEngine
+import org.nextgen.launcher.features.search.WebSearchProvider
 import org.nextgen.launcher.features.settings.LauncherUiState
 import org.nextgen.launcher.features.settings.SettingsRepository
 import org.nextgen.launcher.features.themes.ThemeEngine
@@ -65,6 +70,7 @@ open class LauncherApplication : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    val crashGuard by lazy { CrashGuard.create(this) }
     val diagnosticRecorder by lazy { DiagnosticRecorder() }
     val platformBridge by lazy { StandalonePlatformBridge(this) }
     val preferencesManager by lazy { PreferencesManager(this) }
@@ -83,8 +89,14 @@ open class LauncherApplication : Application() {
         UniversalSearchEngine(
             listOf(
                 AppSearchProvider(::visibleApps) { context, app -> appRepository.launchApp(context, app) },
+                ShortcutSearchProvider(::loadShortcuts, { app -> visibleApps().any { it.id == app.id } }, {
+                    appRepository.launchShortcut(it.app.packageName, it.id, it.app.userSerial)
+                }),
                 CalculatorSearchProvider(),
-                SettingsSearchProvider()
+                UnitSearchProvider(),
+                SettingsSearchProvider(),
+                LauncherSettingsSearchProvider { context, section -> (context as? LauncherActivity)?.openSettings(section) },
+                WebSearchProvider()
             )
         )
     }
@@ -134,6 +146,7 @@ open class LauncherApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        watchForCrashes()
         val start = System.currentTimeMillis()
         uiState // starts loading settings
         appScope.launch {
@@ -143,6 +156,33 @@ open class LauncherApplication : Application() {
         listenForThemeChanges()
         endPrivateSessionOnScreenOff()
         AutomationRunner(automationEngine).start(this)
+    }
+
+    /** Replaced in tests, where the handler would outlive the test. */
+    protected open fun watchForCrashes() {
+        crashGuard.install()
+        appScope.launch {
+            delay(CrashGuard.STABLE_MS)
+            crashGuard.onStable()
+        }
+    }
+
+    suspend fun hasRoomForShortcut(): Boolean {
+        _isLayoutReady.first { it }
+        val ui = uiState.value
+        selectLayout(ui) // the activity may not have run yet
+        val layout = workspaceLayoutManager.state.value
+        val hasRoom = if (ui.isListHome) layout.dock.size < ui.dockCapacity
+        else workspaceLayoutManager.hasRoom(ui.columns, ui.rows)
+        return !ui.settings.layoutLocked && hasRoom
+    }
+
+    /** Check [hasRoomForShortcut] first. */
+    fun addShortcut(item: WorkspaceItem.Shortcut) {
+        val ui = uiState.value
+        if (ui.isListHome) workspaceLayoutManager.addToDock(item, ui.dockCapacity)
+        else workspaceLayoutManager.addToFirstVacant(item, 0, ui.columns, ui.rows)
+        saveLayoutNow()
     }
 
     /** Called by the activity, because this process can also be told about other apps' rotation. */
@@ -162,6 +202,10 @@ open class LauncherApplication : Application() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         themeInputs.value++
+    }
+
+    private fun loadShortcuts(): List<AppShortcut> = visibleApps().flatMap { app ->
+        appRepository.getShortcuts(app).map { AppShortcut(it.id, (it.shortLabel ?: it.longLabel ?: it.id).toString(), app) }
     }
 
     /** Apps offered by the drawer and search: never hidden ones, and filtered by the active profile. */

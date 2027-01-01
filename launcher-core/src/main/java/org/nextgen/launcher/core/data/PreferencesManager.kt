@@ -55,7 +55,12 @@ data class LauncherSettings(
     /** Package name of the chosen icon pack; empty for none. */
     val iconPack: String = "",
     /** JSON list, see AutomationRules. */
-    val automationRules: String = "[]"
+    val automationRules: String = "[]",
+    val themedIcons: Boolean = false,
+    val pageEffect: String = "SLIDE",
+    val drawerSort: String = "NAME",
+    val showSearchBar: Boolean = true,
+    val hideStatusBar: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("gridColumns", gridColumns).put("gridRows", gridRows).put("dockColumns", dockColumns)
@@ -66,6 +71,7 @@ data class LauncherSettings(
         .put("gestures", JSONObject(gestures)).put("homeStyle", homeStyle).put("allowRotation", allowRotation)
         .put("landscapeColumns", landscapeColumns).put("landscapeRows", landscapeRows)
         .put("iconPack", iconPack).put("automationRules", automationRules)
+        .put("themedIcons", themedIcons).put("pageEffect", pageEffect).put("drawerSort", drawerSort).put("showSearchBar", showSearchBar).put("hideStatusBar", hideStatusBar)
 
     companion object {
         /** Values missing from [json] keep their defaults, so older backups stay readable. */
@@ -92,7 +98,12 @@ data class LauncherSettings(
                 landscapeColumns = json.optInt("landscapeColumns", d.landscapeColumns),
                 landscapeRows = json.optInt("landscapeRows", d.landscapeRows),
                 iconPack = json.optString("iconPack", d.iconPack),
-                automationRules = json.optString("automationRules", d.automationRules)
+                automationRules = json.optString("automationRules", d.automationRules),
+                themedIcons = json.optBoolean("themedIcons", d.themedIcons),
+                pageEffect = json.optString("pageEffect", d.pageEffect),
+                drawerSort = json.optString("drawerSort", d.drawerSort),
+                showSearchBar = json.optBoolean("showSearchBar", d.showSearchBar),
+                hideStatusBar = json.optBoolean("hideStatusBar", d.hideStatusBar)
             )
         }
     }
@@ -123,6 +134,11 @@ class PreferencesManager(private val context: Context) {
         private val LANDSCAPE_ROWS = intPreferencesKey("landscape_rows")
         private val ICON_PACK = stringPreferencesKey("icon_pack")
         private val AUTOMATION_RULES = stringPreferencesKey("automation_rules")
+        private val THEMED_ICONS = booleanPreferencesKey("themed_icons")
+        private val PAGE_EFFECT = stringPreferencesKey("page_effect")
+        private val DRAWER_SORT = stringPreferencesKey("drawer_sort")
+        private val SHOW_SEARCH_BAR = booleanPreferencesKey("show_search_bar")
+        private val HIDE_STATUS_BAR = booleanPreferencesKey("hide_status_bar")
         private const val GESTURE_PREFIX = "gesture_"
     }
 
@@ -155,7 +171,12 @@ class PreferencesManager(private val context: Context) {
             landscapeColumns = (p[LANDSCAPE_COLUMNS] ?: d.landscapeColumns).coerceIn(4, 12),
             landscapeRows = (p[LANDSCAPE_ROWS] ?: d.landscapeRows).coerceIn(2, 7),
             iconPack = p[ICON_PACK] ?: d.iconPack,
-            automationRules = p[AUTOMATION_RULES] ?: d.automationRules
+            automationRules = p[AUTOMATION_RULES] ?: d.automationRules,
+            themedIcons = p[THEMED_ICONS] ?: d.themedIcons,
+            pageEffect = p[PAGE_EFFECT] ?: d.pageEffect,
+            drawerSort = p[DRAWER_SORT] ?: d.drawerSort,
+            showSearchBar = p[SHOW_SEARCH_BAR] ?: d.showSearchBar,
+            hideStatusBar = p[HIDE_STATUS_BAR] ?: d.hideStatusBar
         )
     }
 
@@ -182,6 +203,11 @@ class PreferencesManager(private val context: Context) {
             p[LANDSCAPE_ROWS] = s.landscapeRows
             p[ICON_PACK] = s.iconPack
             p[AUTOMATION_RULES] = s.automationRules
+            p[THEMED_ICONS] = s.themedIcons
+            p[PAGE_EFFECT] = s.pageEffect
+            p[DRAWER_SORT] = s.drawerSort
+            p[SHOW_SEARCH_BAR] = s.showSearchBar
+            p[HIDE_STATUS_BAR] = s.hideStatusBar
             p.asMap().keys.filter { it.name.startsWith(GESTURE_PREFIX) }.forEach { p -= it }
             for ((gesture, action) in s.gestures) p[stringPreferencesKey(GESTURE_PREFIX + gesture)] = action
         }

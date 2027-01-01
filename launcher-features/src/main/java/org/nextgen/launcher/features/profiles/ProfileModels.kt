@@ -1,12 +1,14 @@
 package org.nextgen.launcher.features.profiles
 
+import androidx.annotation.DrawableRes
 import org.nextgen.launcher.core.model.AppCategory
+import org.nextgen.launcher.features.R
 
 data class ContextualProfile(
     val id: String,
     val name: String,
     val description: String,
-    val iconEmoji: String,
+    @DrawableRes val icon: Int,
     val themePresetId: String = "amoled_stealth",
     /** Left out of the app drawer and search while the profile is active. */
     val hiddenCategories: Set<AppCategory> = emptySet()
@@ -17,7 +19,7 @@ object DefaultProfiles {
         id = "personal",
         name = "Personal",
         description = "All apps, with the theme you choose in Appearance",
-        iconEmoji = "🏠",
+        icon = R.drawable.glyph_home,
         themePresetId = "amoled_stealth"
     )
 
@@ -25,7 +27,7 @@ object DefaultProfiles {
         id = "work",
         name = "Work",
         description = "Hides social apps and games",
-        iconEmoji = "💼",
+        icon = R.drawable.glyph_briefcase,
         themePresetId = "nordic_light",
         hiddenCategories = setOf(AppCategory.GAMES, AppCategory.SOCIAL, AppCategory.ENTERTAINMENT)
     )
@@ -34,7 +36,7 @@ object DefaultProfiles {
         id = "study",
         name = "Study & Focus",
         description = "Hides social apps, games and news",
-        iconEmoji = "📚",
+        icon = R.drawable.glyph_book,
         themePresetId = "minimal_monochrome",
         hiddenCategories = setOf(AppCategory.SOCIAL, AppCategory.ENTERTAINMENT, AppCategory.GAMES, AppCategory.NEWS)
     )
@@ -43,7 +45,7 @@ object DefaultProfiles {
         id = "gaming",
         name = "Gaming",
         description = "Neon theme; hides productivity and finance apps",
-        iconEmoji = "🎮",
+        icon = R.drawable.glyph_gamepad,
         themePresetId = "neon_cyber",
         hiddenCategories = setOf(AppCategory.PRODUCTIVITY, AppCategory.FINANCE)
     )
@@ -52,7 +54,7 @@ object DefaultProfiles {
         id = "driving",
         name = "Driving",
         description = "High-contrast theme for quick glances",
-        iconEmoji = "🚗",
+        icon = R.drawable.glyph_car,
         themePresetId = "high_contrast"
     )
 
@@ -60,7 +62,7 @@ object DefaultProfiles {
         id = "travel",
         name = "Travel",
         description = "Light theme with all apps",
-        iconEmoji = "✈️",
+        icon = R.drawable.glyph_plane,
         themePresetId = "nordic_light"
     )
 
@@ -68,7 +70,7 @@ object DefaultProfiles {
         id = "sleep",
         name = "Sleep & Wind Down",
         description = "Monochrome theme for winding down",
-        iconEmoji = "🌙",
+        icon = R.drawable.glyph_moon,
         themePresetId = "minimal_monochrome"
     )
 
@@ -76,7 +78,7 @@ object DefaultProfiles {
         id = "private",
         name = "Private Space",
         description = "Shows your hidden apps in the drawer after you unlock it",
-        iconEmoji = "🔒",
+        icon = R.drawable.glyph_lock,
         themePresetId = "amoled_stealth"
     )
 
@@ -84,7 +86,7 @@ object DefaultProfiles {
         id = "guest",
         name = "Guest",
         description = "Hides finance, messaging and social apps",
-        iconEmoji = "👤",
+        icon = R.drawable.glyph_person,
         themePresetId = "nordic_light",
         hiddenCategories = setOf(AppCategory.FINANCE, AppCategory.COMMUNICATION, AppCategory.SOCIAL)
     )
@@ -93,7 +95,7 @@ object DefaultProfiles {
         id = "developer",
         name = "Developer",
         description = "Neon theme with all apps",
-        iconEmoji = "🛠️",
+        icon = R.drawable.glyph_code,
         themePresetId = "neon_cyber"
     )
 

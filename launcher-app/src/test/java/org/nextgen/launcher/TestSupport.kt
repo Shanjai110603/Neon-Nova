@@ -47,6 +47,7 @@ class FakeAppRepository : AppRepository {
         publish(all.map { if (it.id == app.id) it.copy(customLabel = customLabel) else it })
     override fun isInstalled(packageName: String, userSerial: Long) = all.any { it.packageName == packageName }
     override fun getShortcuts(app: AppInfo) = emptyList<ShortcutInfo>()
+    override fun getShortcutIcon(packageName: String, shortcutId: String, userSerial: Long) = null
     override fun exportState() = JSONObject().put("hidden", JSONArray(all.filter { it.isHidden }.map { it.id }))
     override suspend fun importState(json: JSONObject) {
         val hidden = json.getJSONArray("hidden").let { a -> List(a.length()) { a.getString(it) } }
@@ -58,6 +59,7 @@ class FakeAppRepository : AppRepository {
 class TestLauncherApplication : LauncherApplication() {
     val fakeApps = FakeAppRepository()
     override fun createAppRepository(): AppRepository = fakeApps
+    override fun watchForCrashes() = Unit
 }
 
 fun testApp(name: String, category: AppCategory = AppCategory.UNCATEGORIZED, color: Int = Color.BLUE) = AppInfo(

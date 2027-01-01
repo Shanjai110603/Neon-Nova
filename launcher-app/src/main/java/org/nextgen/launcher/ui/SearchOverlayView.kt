@@ -74,14 +74,14 @@ abstract class FieldOverlayView<T>(context: Context, hint: String) : OverlayView
 }
 
 /**
- * Search across apps, device settings and the calculator.
+ * Search across apps, their shortcuts, settings, calculations, unit conversions and the web.
  */
 class SearchOverlayView(
     context: Context,
     private val icons: IconEngine,
     private val suggestions: () -> List<AppInfo>,
     private val onLaunch: (AppInfo) -> Unit
-) : FieldOverlayView<SearchResult>(context, "Search apps, settings, 12 × 8") {
+) : FieldOverlayView<SearchResult>(context, "Search apps, web, 10 km to miles") {
 
     var onQueryChanged: (String) -> Unit = {}
 
@@ -116,15 +116,15 @@ class SearchOverlayView(
         if (app != null) {
             row.icon.visibility = VISIBLE
             row.icon.scaleType = ImageView.ScaleType.FIT_CENTER
-            icons.loadInto(row.icon, app, ui.iconShape, dp(40))
+            icons.loadInto(row.icon, app, ui.iconStyle, dp(40))
         } else {
-            row.setSymbol(if (item.type == SearchResultType.CALCULATION) R.drawable.ic_calc else R.drawable.ic_settings, ui.theme.primary)
+            row.setSymbol(if (item.type == SearchResultType.CALCULATION) R.drawable.ic_calc else item.icon ?: R.drawable.ic_settings, ui.theme.primary)
         }
     }
 
     override fun onChosen(item: SearchResult) {
         val app = item.app
-        if (app != null) onLaunch(app) else item.onClick(context)
+        if (app != null && item.type == SearchResultType.APPLICATION) onLaunch(app) else item.onClick(context)
         close()
     }
 

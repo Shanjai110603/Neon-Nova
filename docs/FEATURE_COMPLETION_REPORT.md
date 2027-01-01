@@ -14,6 +14,10 @@ simulated Android environment, not on a phone.
 | Taskbar on large screens | Partly | Position is tested; needs a real tablet to confirm |
 | Icon packs | Partly | Index reading is tested; needs real packs to confirm. Apps missing from a pack keep their own icon |
 | Swipe-up action per icon | Yes | Not for apps inside folders |
+| Themed icons | Yes | Uses an app's own themed symbol on Android 13+, then our symbols for built-in phone apps, and otherwise recolours the icon |
+| Shortcuts added by other apps | Partly | Placement is tested; the request from another app needs a real phone |
+| Page effects, search bar and status bar options | Partly | Settled positions are tested; the motion needs a real phone |
+| Crash protection | Yes | Pauses widgets after three crashes within 30 seconds of starting |
 | Notification dots | Partly | Display is tested; reading notifications needs a real device |
 | Automation rules | Yes | Run only while the launcher is in memory, and can be late after sleep |
 | Encrypted backup and restore | Yes | AES-256-GCM. Widgets are not carried to another phone |
@@ -22,7 +26,9 @@ simulated Android environment, not on a phone.
 | App list, install and uninstall updates | Yes | |
 | Work-profile apps | Partly | Layout logic is tested; needs a real work profile to confirm |
 | App drawer | Yes | |
-| Search, calculator, Tamil matching | Yes | |
+| Search, calculator, units, Tamil matching | Yes | |
+| Actions inside apps in search | Partly | Needs to be the default launcher |
+| Web and app store search | Partly | Opens your browser or store when tapped |
 | Command palette | Yes | |
 | Themes and icon shapes | Partly | Wallpaper colours need a real device to confirm |
 | Gestures | Yes | |
@@ -43,5 +49,4 @@ Wi-Fi, Bluetooth and battery-saver commands open the system controls. Android do
 
 ## Not built
 
-- Pinned shortcuts
 - Import of other launchers' backups (needs a sample file to work from)

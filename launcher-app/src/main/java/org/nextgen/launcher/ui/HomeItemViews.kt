@@ -3,6 +3,7 @@ package org.nextgen.launcher.ui
 import android.appwidget.AppWidgetHostView
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.text.TextUtils
 import android.util.Log
 import android.view.Gravity
@@ -42,6 +43,9 @@ class HomeItemViews(
     private val context: Context,
     private val icons: IconEngine,
     private val widgets: WidgetManager,
+    private val shortcutIcon: (WorkspaceItem.Shortcut) -> Drawable?,
+    /** True after repeated crashes at start, which widgets from other apps can cause. */
+    private val widgetsPaused: Boolean,
     private val onClick: (WorkspaceItem, View) -> Unit,
     private val onLongClick: (WorkspaceItem, View) -> Unit
 ) {
@@ -57,8 +61,15 @@ class HomeItemViews(
             }
             is WorkspaceItem.Shortcut -> AppIconView(context).apply {
                 val app = content.apps.firstOrNull { it.packageName == item.packageName && it.userSerial == item.userSerial }
-                    ?: AppInfo(item.id, item.packageName, "", item.label)
-                bindApp(app.copy(customLabel = item.label), icons, content.ui, showLabel, onWallpaper = true)
+                val shown = AppInfo(
+                    id = "shortcut:${item.packageName}/${item.shortcutId}#${item.userSerial}",
+                    packageName = item.packageName,
+                    activityName = "",
+                    label = item.label,
+                    icon = shortcutIcon(item) ?: app?.icon,
+                    userSerial = item.userSerial
+                )
+                bindApp(shown, icons, content.ui, showLabel, onWallpaper = true)
             }
             is WorkspaceItem.Widget -> widgetView(item, content.ui)
         }
@@ -109,7 +120,7 @@ class HomeItemViews(
             (it.parent as? ViewGroup)?.removeView(it)
             return it
         }
-        val info = widgets.getWidgetInfo(item.appWidgetId)
+        val info = if (widgetsPaused) null else widgets.getWidgetInfo(item.appWidgetId)
         if (info != null) {
             try {
                 return widgets.appWidgetHost.createView(context, item.appWidgetId, info)
@@ -119,7 +130,7 @@ class HomeItemViews(
             }
         }
         return context.text(13f).apply {
-            text = "Widget unavailable\nTouch and hold to remove"
+            text = if (widgetsPaused) "Widgets are paused after repeated crashes.\nSee Settings, About." else "Widget unavailable\nTouch and hold to remove"
             gravity = Gravity.CENTER
             setTextColor(ui.theme.textSecondary)
             background = rounded(ui.theme.surface.withAlpha(0xB3), dp(20))

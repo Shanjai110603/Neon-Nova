@@ -69,21 +69,21 @@ class SettingsSheetView(
         titleText.text = page?.title ?: "Settings"
         list.removeAllViews()
         if (page == null) {
-            for (c in SettingsCategory.entries) list.addView(row("${c.iconEmoji}  ${c.title}", c.summary) { show(c) })
+            for (c in SettingsCategory.entries) list.addView(row(c.title, c.summary, iconRes = c.icon) { show(c) })
         } else {
             for (item in itemsFor(page, ui)) list.addView(viewFor(item))
         }
     }
 
-    private fun row(title: String, description: String, trailing: String = "", onClick: () -> Unit) = RowView(context).apply {
+    private fun row(title: String, description: String, trailing: String = "", iconRes: Int? = null, onClick: () -> Unit) = RowView(context).apply {
         bind(ui.theme, title, description, trailing)
-        icon.visibility = GONE
+        setSymbol(iconRes, ui.theme.primary, onPlate = true)
         layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
         setOnClickListener { onClick() }
     }
 
     private fun viewFor(item: SettingItem): View = when (item) {
-        is SettingItem.Action -> row(item.title, item.description) { item.onClick() }
+        is SettingItem.Action -> row(item.title, item.description, item.status, item.icon) { item.onClick() }
         is SettingItem.Toggle -> toggle(item)
         is SettingItem.Slider -> slider(item)
         is SettingItem.Choice -> {

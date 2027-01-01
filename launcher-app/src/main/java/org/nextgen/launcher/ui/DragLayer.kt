@@ -1,6 +1,7 @@
 package org.nextgen.launcher.ui
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.SystemClock
@@ -13,6 +14,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.core.view.drawToBitmap
+import androidx.core.widget.TextViewCompat
 import kotlin.math.abs
 import kotlin.math.hypot
 import org.nextgen.launcher.R
@@ -69,6 +71,8 @@ class DragLayer(
     val menu = ActionMenuView(context)
     private val removeTarget = context.text(15f, bold = true).apply {
         gravity = Gravity.CENTER
+        compoundDrawablePadding = dp(8)
+        setPadding(dp(38), 0, dp(38), 0)
         visibility = INVISIBLE // always laid out, so its position is known when a drag starts
     }
 
@@ -223,7 +227,8 @@ class DragLayer(
             grabX = if (inside) p.x - bounds.left else bounds.width() / 2f,
             grabY = if (inside) p.y - bounds.top else bounds.height() / 2f
         )
-        removeTarget.text = if (p.isNew) "✕  Cancel" else "✕  Remove"
+        removeTarget.text = if (p.isNew) "Cancel" else "Remove"
+        removeTarget.setCompoundDrawablesRelativeWithIntrinsicBounds(if (p.isNew) R.drawable.ic_close else R.drawable.ic_delete, 0, 0, 0)
         removeTarget.visibility = VISIBLE
         host.onDragStarted(item)
         updateDrag()
@@ -295,7 +300,9 @@ class DragLayer(
         workspace.showHighlight(highlight, (if (valid) theme.primary else Color.RED).withAlpha(0x55))
         row.showHighlight(if (overDock) (if (valid) theme.primary else Color.RED).withAlpha(0x55) else null)
         removeTarget.background = rounded(if (d.overRemove) 0xFFD93A3A.toInt() else theme.surface, dp(24), theme.cardBorder)
-        removeTarget.setTextColor(if (d.overRemove) Color.WHITE else theme.textPrimary)
+        val removeColor = if (d.overRemove) Color.WHITE else theme.textPrimary
+        removeTarget.setTextColor(removeColor)
+        TextViewCompat.setCompoundDrawableTintList(removeTarget, ColorStateList.valueOf(removeColor))
 
         val edgeWidth = dp(28)
         val edge = when {

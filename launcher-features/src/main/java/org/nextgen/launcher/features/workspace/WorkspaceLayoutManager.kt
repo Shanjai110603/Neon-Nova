@@ -89,6 +89,13 @@ class WorkspaceLayoutManager(private val folderManager: FolderManager = FolderMa
         return position.pageIndex
     }
 
+    /** True if one more icon fits without exceeding [MAX_PAGES]. */
+    fun hasRoom(columns: Int, rows: Int): Boolean {
+        val current = _state.value
+        val icon = WorkspaceItem.Shortcut("", ItemPosition(0, 0, 0), "", "", "")
+        return current.firstVacant(icon, 0, columns, rows).pageIndex < MAX_PAGES
+    }
+
     /** Places several items as one undo step. */
     fun addAllToNewPages(items: List<WorkspaceItem>, columns: Int, rows: Int): Boolean {
         val current = _state.value

@@ -78,7 +78,7 @@ class HiddenAppsView(
         row.bind(ui.theme, item.displayLabel, item.category.displayName)
         row.icon.visibility = VISIBLE
         row.icon.scaleType = ImageView.ScaleType.FIT_CENTER
-        icons.loadInto(row.icon, item, ui.iconShape, dp(40))
+        icons.loadInto(row.icon, item, ui.iconStyle, dp(40))
     }
 
     override fun onChosen(item: AppInfo) {

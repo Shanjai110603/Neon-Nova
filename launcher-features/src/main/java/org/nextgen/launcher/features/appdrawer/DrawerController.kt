@@ -8,6 +8,16 @@ enum class DrawerViewMode(val title: String) {
     LIST("List")
 }
 
+enum class DrawerSort(val title: String) {
+    NAME("Name"),
+    MOST_USED("Most used"),
+    NEWEST("Newest first");
+
+    companion object {
+        fun of(name: String) = entries.firstOrNull { it.name == name } ?: NAME
+    }
+}
+
 /**
  * Drawer filtering and alphabetical indexing.
  */
@@ -20,6 +30,13 @@ object DrawerController {
     fun filter(apps: List<AppInfo>, category: AppCategory, query: String): List<AppInfo> = apps.filter {
         (category == AppCategory.ALL || it.category == category) &&
             (query.isBlank() || it.displayLabel.contains(query.trim(), ignoreCase = true))
+    }
+
+    /** [apps] must be sorted by name, which then also decides ties. */
+    fun sort(apps: List<AppInfo>, sort: DrawerSort): List<AppInfo> = when (sort) {
+        DrawerSort.NAME -> apps
+        DrawerSort.MOST_USED -> apps.sortedByDescending { it.launchCount }
+        DrawerSort.NEWEST -> apps.sortedByDescending { it.firstInstallTime }
     }
 
     /** First position of each initial letter; labels that do not start with A–Z are grouped under '#'. */

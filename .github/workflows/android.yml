@@ -17,7 +17,7 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
-      - run: ./gradlew :launcher-app:assembleDebug testDebugUnitTest :launcher-app:lintDebug
+      - run: ./gradlew :launcher-app:assembleDebug testDebugUnitTest :launcher-app:lintDebug :launcher-app:bundleRelease
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
