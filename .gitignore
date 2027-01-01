@@ -1,0 +1,39 @@
+# Gradle / Build outputs
+.gradle/
+build/
+**/build/
+.kotlin/
+.cxx/
+
+# Local offline Maven cache
+repo/
+
+# IDE / Editor files
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local configuration
+local.properties
+
+# Keystores & signing credentials
+*.jks
+*.keystore
+
+# Android build artifacts
+*.apk
+*.aab
+*.ap_
+*.dex
+captures/
+.navigation/
+output.json
+
+# Log files
+*.log
+hs_err_pid*
+replay_pid*

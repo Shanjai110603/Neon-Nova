@@ -1,0 +1,11 @@
+<resources>
+    <dimen name="icon_size_default">56dp</dimen>
+    <dimen name="icon_text_size_default">12sp</dimen>
+    <dimen name="dock_height">88dp</dimen>
+    <dimen name="workspace_page_margin">12dp</dimen>
+    <dimen name="cell_padding">6dp</dimen>
+    <dimen name="touch_target_min">48dp</dimen>
+    <dimen name="folder_preview_size">56dp</dimen>
+    <dimen name="corner_radius_default">16dp</dimen>
+    <dimen name="search_bar_height">52dp</dimen>
+</resources>
