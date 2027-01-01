@@ -92,7 +92,12 @@ class LauncherActivityTest {
     private fun update(change: (LauncherSettings) -> LauncherSettings) {
         runBlocking { app.preferencesManager.update(change) }
         val expected = runBlocking { app.preferencesManager.settings.first() }
-        waitFor("settings to reach the UI") { app.uiState.value.settings == expected }
+        try {
+            waitFor("settings to reach the UI") { app.uiState.value.settings == expected }
+        } catch (e: IllegalStateException) {
+            val stored = runBlocking { app.preferencesManager.settings.first() }
+            throw IllegalStateException("UI has ${app.uiState.value.settings}\nexpected $expected\nstored $stored", e)
+        }
     }
 
     private fun loadApps() {

@@ -71,7 +71,8 @@ fun testApp(name: String, category: AppCategory = AppCategory.UNCATEGORIZED, col
 
 /** Runs the main looper until [condition] holds; settings and the layout file use real background threads. */
 fun waitFor(what: String, condition: () -> Boolean) {
-    val deadline = System.nanoTime() + 5_000_000_000
+    // Generous, because CI runs lint on the same cores. A passing wait ends as soon as the condition holds.
+    val deadline = System.nanoTime() + 20_000_000_000
     while (true) {
         shadowOf(Looper.getMainLooper()).idle()
         if (condition()) return

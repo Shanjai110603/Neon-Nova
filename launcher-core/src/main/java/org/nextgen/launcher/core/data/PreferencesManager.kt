@@ -10,13 +10,25 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import org.json.JSONObject
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "launcher_settings")
+
+/**
+ * Emits defaults when reading fails, then tries again. Ending the flow instead would make the launcher
+ * ignore every later settings change until it restarts.
+ */
+internal fun Flow<Preferences>.withDefaultsWhileUnreadable(retryMs: Long = 1000): Flow<Preferences> = retryWhen { cause, _ ->
+    if (cause !is IOException) return@retryWhen false
+    emit(emptyPreferences())
+    delay(retryMs)
+    true
+}
 
 /** Snapshot of every user-facing launcher setting. */
 data class LauncherSettings(
@@ -115,7 +127,7 @@ class PreferencesManager(private val context: Context) {
     }
 
     val settings: Flow<LauncherSettings> = context.dataStore.data
-        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .withDefaultsWhileUnreadable()
         .map(::read)
         .distinctUntilChanged()
 
