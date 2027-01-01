@@ -15,6 +15,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.Toast
+import androidx.activity.addCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.collectLatest
@@ -71,6 +72,11 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
 
         setupViewHierarchy()
         observeState()
+
+        // Home is the root of the task, so back never finishes this activity.
+        onBackPressedDispatcher.addCallback(this) {
+            if (!closeAllOverlays() && workspaceView.currentPage != 0) workspaceView.snapToPage(0)
+        }
     }
 
     private fun setupViewHierarchy() {
@@ -340,17 +346,6 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
             closedAny = true
         }
         return closedAny
-    }
-
-    override fun onBackPressed() {
-        if (closeAllOverlays()) {
-            return
-        }
-        if (workspaceView.currentPage != 0) {
-            workspaceView.snapToPage(0)
-            return
-        }
-        // Do not call super.onBackPressed() on home screen
     }
 
     override fun onNewIntent(intent: Intent?) {

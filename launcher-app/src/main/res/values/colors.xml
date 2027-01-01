@@ -1,14 +1,3 @@
 <resources>
-    <color name="launcher_background">#121316</color>
-    <color name="launcher_surface">#1A1C20</color>
-    <color name="launcher_surface_variant">#26282E</color>
-    <color name="launcher_primary">#4D88FF</color>
-    <color name="launcher_on_primary">#FFFFFF</color>
-    <color name="launcher_accent">#00E5FF</color>
-    <color name="launcher_text_primary">#F0F2F5</color>
-    <color name="launcher_text_secondary">#9DA3AE</color>
-    <color name="launcher_dock_bg">#661A1C20</color>
-    <color name="launcher_scrim">#80000000</color>
-    <color name="launcher_card_border">#2A2E37</color>
     <color name="transparent">#00000000</color>
 </resources>

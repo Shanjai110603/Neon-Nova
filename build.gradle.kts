@@ -30,21 +30,4 @@ subprojects {
             force("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.7.3")
         }
     }
-
-    tasks.matching { it.name.contains("Annotations") }.configureEach {
-        enabled = false
-    }
-
-    afterEvaluate {
-        tasks.matching { it.name.contains("LibJars") }.configureEach {
-            doFirst {
-                val typedefDir = file("${layout.buildDirectory.get().asFile}/intermediates/annotations_typedef_file/debug/extractDebugAnnotations")
-                typedefDir.mkdirs()
-                val typedefFile = file("${typedefDir.absolutePath}/typedefs.txt")
-                if (!typedefFile.exists()) {
-                    typedefFile.writeText("")
-                }
-            }
-        }
-    }
 }
