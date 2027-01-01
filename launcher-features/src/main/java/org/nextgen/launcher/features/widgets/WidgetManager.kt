@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.os.UserManager
+import android.util.Log
 import org.nextgen.launcher.core.model.ItemPosition
 import org.nextgen.launcher.core.model.WorkspaceItem
 import kotlin.math.ceil
@@ -52,7 +53,14 @@ class WidgetManager(
 
     /** Releases host ids that no longer appear in the layout (removed widgets stay until next start so undo works). */
     fun releaseUnused(usedIds: Set<Int>) {
-        appWidgetHost.appWidgetIds.filter { it !in usedIds }.forEach(::deleteWidget)
+        val ids: IntArray? = try {
+            appWidgetHost.appWidgetIds
+        } catch (e: RuntimeException) {
+            // Only housekeeping: a failing widget service must not stop the home screen from loading.
+            Log.w("WidgetManager", "Could not list widgets", e)
+            null
+        }
+        ids?.filter { it !in usedIds }?.forEach(::deleteWidget)
     }
 
     fun createWidgetModel(

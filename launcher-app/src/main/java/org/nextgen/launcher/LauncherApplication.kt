@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -228,9 +227,8 @@ open class LauncherApplication : Application() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) = profileManager.endPrivateSession()
         }
-        ContextCompat.registerReceiver(
-            this, receiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED
-        )
+        // Only the system can send this broadcast, so no exported flag is needed.
+        registerReceiver(receiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
 
     private companion object {

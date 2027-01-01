@@ -41,10 +41,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = TestLauncherApplication::class, qualifiers = "w411dp-h891dp-420dpi")
+@Config(sdk = [26, 34], application = TestLauncherApplication::class, qualifiers = "w411dp-h891dp-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LauncherActivityTest {
 
@@ -291,8 +292,10 @@ class LauncherActivityTest {
         loadApps()
         update { it.copy(lockHiddenApps = true) }
         activity.openHiddenApps()
-        waitFor("unlock prompt") {
-            activity.supportFragmentManager.findFragmentByTag("androidx.biometric.BiometricFragment") != null
+        // With no screen lock set up, as on the simulated Android 8 phone, the app refuses outright.
+        waitFor("unlock prompt or refusal") {
+            ShadowToast.getTextOfLatestToast() == "Set up a screen lock on this device first" ||
+                activity.supportFragmentManager.findFragmentByTag("androidx.biometric.BiometricFragment") != null
         }
         assertFalse(activity.hiddenApps.isOpen)
 
