@@ -1,195 +1,168 @@
 package org.nextgen.launcher.ui
 
 import android.content.Context
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.text.Editable
-import android.text.TextWatcher
-import android.util.AttributeSet
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import org.nextgen.launcher.R
+import org.nextgen.launcher.core.model.AppInfo
+import org.nextgen.launcher.features.commands.CommandParser
+import org.nextgen.launcher.features.commands.RiskLevel
+import org.nextgen.launcher.features.icons.IconEngine
 import org.nextgen.launcher.features.search.SearchResult
-import org.nextgen.launcher.features.search.UniversalSearchEngine
+import org.nextgen.launcher.features.search.SearchResultType
+import org.nextgen.launcher.features.settings.LauncherUiState
 
-/**
- * Universal search overlay providing instant typing search, multi-provider results,
- * and category filtering.
- */
-class SearchOverlayView @JvmOverloads constructor(
-    context: Context,
-    attrs: AttributeSet? = null,
-    defStyleAttr: Int = 0
-) : LinearLayout(context, attrs, defStyleAttr) {
+/** Text field above a result list; opening it shows the keyboard. */
+abstract class FieldOverlayView<T>(context: Context, hint: String) : OverlayView(context) {
 
-    val searchEditText: EditText
-    private val resultsRecyclerView: RecyclerView
-    private val resultsAdapter = SearchResultsAdapter()
+    val field: EditText = context.pillField(hint).apply { imeOptions = EditorInfo.IME_ACTION_GO }
+    private val closeButton = context.iconButton(R.drawable.ic_close, "Close") { close() }
+    private val adapter = RowAdapter(::bindRow, ::onChosen)
+    protected val rows: RowAdapter<T> get() = adapter
 
-    var onResultClicked: ((SearchResult) -> Unit)? = null
-    var onCloseRequested: (() -> Unit)? = null
+    /** Shows or hides the keyboard for [field]. */
+    var onKeyboardWanted: (EditText, Boolean) -> Unit = { _, _ -> }
 
     init {
-        orientation = VERTICAL
-        val bgDrawable = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            setColor(Color.parseColor("#F00D0F14")) // Dark translucent scrim
-        }
-        background = bgDrawable
-
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        setPadding(pad, (48 * resources.displayMetrics.density).toInt(), pad, pad)
-
-        // Search Bar Row
-        val barRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            val barBg = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 28 * resources.displayMetrics.density
-                setColor(Color.parseColor("#262933"))
-                setStroke((1 * resources.displayMetrics.density).toInt(), Color.parseColor("#383C4A"))
-            }
-            background = barBg
-            setPadding(pad, 0, pad, 0)
-        }
-
-        val searchIcon = ImageView(context).apply {
-            setImageResource(android.R.drawable.ic_menu_search)
-            setColorFilter(Color.parseColor("#9DA3AE"))
-            val iconSize = (24 * resources.displayMetrics.density).toInt()
-            layoutParams = LayoutParams(iconSize, iconSize)
-        }
-        barRow.addView(searchIcon)
-
-        searchEditText = EditText(context).apply {
-            hint = "Search apps, calculations, settings…"
-            setHintTextColor(Color.parseColor("#646B7B"))
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            background = null
-            setSingleLine()
-            layoutParams = LayoutParams(0, (52 * resources.displayMetrics.density).toInt(), 1f).apply {
-                marginStart = (12 * resources.displayMetrics.density).toInt()
-            }
-        }
-        barRow.addView(searchEditText)
-
-        val closeBtn = ImageView(context).apply {
-            setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
-            setColorFilter(Color.parseColor("#9DA3AE"))
-            val btnSize = (24 * resources.displayMetrics.density).toInt()
-            layoutParams = LayoutParams(btnSize, btnSize)
-            setOnClickListener {
-                if (searchEditText.text.isNotEmpty()) {
-                    searchEditText.text.clear()
-                } else {
-                    onCloseRequested?.invoke()
-                }
-            }
-        }
-        barRow.addView(closeBtn)
-        addView(barRow)
-
-        // Results RecyclerView
-        resultsRecyclerView = RecyclerView(context).apply {
-            layoutManager = LinearLayoutManager(context)
-            adapter = resultsAdapter
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
-                topMargin = (16 * resources.displayMetrics.density).toInt()
-            }
-        }
-        addView(resultsRecyclerView)
-
-        resultsAdapter.onItemClick = { result ->
-            onResultClicked?.invoke(result)
+        content.setPadding(dp(12), dp(12), dp(12), 0)
+        content.addView(LinearLayout(context).apply {
+            addView(field)
+            addView(closeButton)
+        })
+        content.addView(
+            RecyclerView(context).apply {
+                layoutManager = LinearLayoutManager(context)
+                adapter = this@FieldOverlayView.adapter
+                itemAnimator = null
+                setPadding(0, dp(8), 0, dp(8))
+                clipToPadding = false
+            },
+            LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
+        )
+        field.setOnEditorActionListener { _, _, _ ->
+            onSubmit()
+            true
         }
     }
 
-    fun submitResults(results: List<SearchResult>) {
-        resultsAdapter.setResults(results)
+    protected abstract fun bindRow(row: RowView, item: T)
+    protected abstract fun onChosen(item: T)
+    protected abstract fun onSubmit()
+
+    override fun applyState(state: LauncherUiState) {
+        super.applyState(state)
+        field.applyTheme(state.theme)
+        closeButton.setColorFilter(state.theme.textPrimary)
+        adapter.items = adapter.items
     }
 
-    private class SearchResultsAdapter : RecyclerView.Adapter<SearchResultsAdapter.ViewHolder>() {
-        private val items = mutableListOf<SearchResult>()
-        var onItemClick: ((SearchResult) -> Unit)? = null
+    override fun onOpened() {
+        field.requestFocus()
+        onKeyboardWanted(field, true)
+    }
 
-        fun setResults(newItems: List<SearchResult>) {
-            items.clear()
-            items.addAll(newItems)
-            notifyDataSetChanged()
+    override fun onClosed() {
+        onKeyboardWanted(field, false)
+        field.text.clear()
+        field.clearFocus()
+    }
+}
+
+/**
+ * Search across apps, device settings and the calculator.
+ */
+class SearchOverlayView(
+    context: Context,
+    private val icons: IconEngine,
+    private val suggestions: () -> List<AppInfo>,
+    private val onLaunch: (AppInfo) -> Unit
+) : FieldOverlayView<SearchResult>(context, "Search apps, settings, 12 × 8") {
+
+    var onQueryChanged: (String) -> Unit = {}
+
+    val results: List<SearchResult> get() = rows.items
+
+    init {
+        field.onTextChanged {
+            if (it.isBlank()) showSuggestions()
+            onQueryChanged(it)
         }
+    }
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val ctx = parent.context
-            val row = LinearLayout(ctx).apply {
-                orientation = HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                val pad = (12 * ctx.resources.displayMetrics.density).toInt()
-                setPadding(pad, pad, pad, pad)
-                isClickable = true
-                isFocusable = true
-            }
+    fun submitResults(query: String, results: List<SearchResult>) {
+        // Results for older text may arrive late.
+        if (query == field.text.toString() && query.isNotBlank()) rows.items = results
+    }
 
-            val icon = ImageView(ctx).apply {
-                val s = (40 * ctx.resources.displayMetrics.density).toInt()
-                layoutParams = LayoutParams(s, s)
-            }
-            row.addView(icon)
-
-            val textLayout = LinearLayout(ctx).apply {
-                orientation = VERTICAL
-                layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = (12 * ctx.resources.displayMetrics.density).toInt()
-                }
-            }
-            val title = TextView(ctx).apply {
-                textSize = 15f
-                setTextColor(Color.WHITE)
-            }
-            textLayout.addView(title)
-
-            val subtitle = TextView(ctx).apply {
-                textSize = 12f
-                setTextColor(Color.parseColor("#9DA3AE"))
-            }
-            textLayout.addView(subtitle)
-            row.addView(textLayout)
-
-            return ViewHolder(row, icon, title, subtitle)
+    private fun showSuggestions() {
+        rows.items = suggestions().map {
+            SearchResult(id = "app:${it.id}", title = it.displayLabel, app = it, type = SearchResultType.APPLICATION, onClick = {})
         }
+    }
 
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            val item = items[position]
-            holder.title.text = item.title
-            holder.subtitle.text = item.subtitle ?: item.type.label
-            if (item.icon != null) {
-                holder.icon.setImageDrawable(item.icon)
-                holder.icon.visibility = View.VISIBLE
-            } else {
-                holder.icon.setImageResource(android.R.drawable.ic_menu_info_details)
-                holder.icon.setColorFilter(Color.parseColor("#4D88FF"))
-            }
+    override fun onOpened() {
+        super.onOpened()
+        showSuggestions()
+    }
 
-            holder.itemView.setOnClickListener {
-                onItemClick?.invoke(item)
-            }
+    override fun bindRow(row: RowView, item: SearchResult) {
+        row.bind(ui.theme, item.title, item.subtitle.orEmpty(), item.type.label)
+        val app = item.app
+        if (app != null) {
+            row.icon.visibility = VISIBLE
+            row.icon.scaleType = ImageView.ScaleType.FIT_CENTER
+            icons.loadInto(row.icon, app, ui.iconShape, dp(40))
+        } else {
+            row.setSymbol(if (item.type == SearchResultType.CALCULATION) R.drawable.ic_calc else R.drawable.ic_settings, ui.theme.primary)
         }
+    }
 
-        override fun getItemCount(): Int = items.size
+    override fun onChosen(item: SearchResult) {
+        val app = item.app
+        if (app != null) onLaunch(app) else item.onClick(context)
+        close()
+    }
 
-        class ViewHolder(
-            view: View,
-            val icon: ImageView,
-            val title: TextView,
-            val subtitle: TextView
-        ) : RecyclerView.ViewHolder(view)
+    override fun onSubmit() {
+        if (field.text.isNotBlank()) rows.items.firstOrNull()?.let(::onChosen)
+    }
+}
+
+/**
+ * Typed commands such as "torch on" or "work profile".
+ */
+class CommandPaletteView(
+    context: Context,
+    private val parser: CommandParser,
+    private val run: (CommandParser.ParsedCommand) -> Unit
+) : FieldOverlayView<CommandParser.ParsedCommand>(context, "Type a command") {
+
+    val suggestions: List<CommandParser.ParsedCommand> get() = rows.items
+
+    init {
+        field.onTextChanged { rows.items = parser.suggest(it) }
+    }
+
+    override fun onOpened() {
+        super.onOpened()
+        rows.items = parser.suggest("")
+    }
+
+    override fun bindRow(row: RowView, item: CommandParser.ParsedCommand) {
+        val detail = item.parameters.values.joinToString()
+        val asksFirst = item.command.riskLevel == RiskLevel.HIGH_CONFIRMATION_REQUIRED
+        row.bind(ui.theme, item.command.name, item.command.description, if (asksFirst) "Asks first" else detail)
+        row.setSymbol(R.drawable.ic_command, ui.theme.primary)
+    }
+
+    override fun onChosen(item: CommandParser.ParsedCommand) = run(item)
+
+    override fun onSubmit() {
+        parser.parse(field.text.toString())?.let(run)
     }
 }

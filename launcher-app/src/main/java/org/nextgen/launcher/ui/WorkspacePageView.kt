@@ -1,139 +1,104 @@
 package org.nextgen.launcher.ui
 
+import android.appwidget.AppWidgetHostView
 import android.content.Context
-import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
-import org.nextgen.launcher.core.model.AppInfo
+import org.nextgen.launcher.core.model.ItemPosition
 import org.nextgen.launcher.core.model.WorkspaceItem
-import org.nextgen.launcher.features.icons.IconEngine
-import org.nextgen.launcher.features.themes.IconShape
-import org.nextgen.launcher.features.widgets.WidgetManager
+import org.nextgen.launcher.features.workspace.DragAndDropCoordinator
 
 /**
- * Single grid page layout mathematically arranging icons, folders, and widgets.
+ * One home-screen page: a grid of icons, folders and widgets.
  */
-class WorkspacePageView(
-    context: Context,
-    val pageIndex: Int,
-    val columns: Int = 5,
-    val rows: Int = 6
-) : ViewGroup(context) {
+class WorkspacePageView(context: Context, private val columns: Int, private val rows: Int) : ViewGroup(context) {
 
-    private val marginHorizontalPx = 16 * resources.displayMetrics.density
-    private val marginVerticalPx = 24 * resources.displayMetrics.density
+    private val margin = dp(12)
+    private val widgetInset = dp(4)
+    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var highlight: ItemPosition? = null
+
+    val cellWidth: Int get() = ((width - 2 * margin) / columns).coerceAtLeast(1)
+    val cellHeight: Int get() = (height / rows).coerceAtLeast(1)
+
+    init {
+        setWillNotDraw(false)
+    }
+
+    private class CellParams(val item: WorkspaceItem) : LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
+
+    fun bind(items: List<WorkspaceItem>, content: HomeContent, views: HomeItemViews) {
+        removeAllViews()
+        for (item in items) addView(views.create(item, content, content.ui.settings.showLabels), CellParams(item))
+    }
+
+    fun viewFor(itemId: String): View? =
+        (0 until childCount).map(::getChildAt).firstOrNull { (it.layoutParams as CellParams).item.id == itemId }
+
+    fun itemViewAt(x: Float, y: Float): View? = (0 until childCount).map(::getChildAt)
+        .firstOrNull { it.visibility == VISIBLE && x >= it.left && x < it.right && y >= it.top && y < it.bottom }
+
+    fun cellBounds(p: ItemPosition): RectF = RectF(
+        (margin + p.cellX * cellWidth).toFloat(),
+        (p.cellY * cellHeight).toFloat(),
+        (margin + (p.cellX + p.spanX) * cellWidth).toFloat(),
+        ((p.cellY + p.spanY) * cellHeight).toFloat()
+    )
+
+    fun coordinator() = DragAndDropCoordinator(
+        columns, rows, cellWidth.toFloat(), cellHeight.toFloat(), margin.toFloat(), 0f
+    )
+
+    /** Outlines where a dragged item would land, or clears the outline when null. */
+    fun showHighlight(position: ItemPosition?, color: Int) {
+        highlight = position
+        highlightPaint.color = color
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val bounds = cellBounds(highlight ?: return)
+        bounds.inset(dp(3).toFloat(), dp(3).toFloat())
+        canvas.drawRoundRect(bounds, dp(18).toFloat(), dp(18).toFloat(), highlightPaint)
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = MeasureSpec.getSize(widthMeasureSpec)
-        val height = MeasureSpec.getSize(heightMeasureSpec)
-
-        val usableWidth = width - (marginHorizontalPx * 2)
-        val usableHeight = height - (marginVerticalPx * 2)
-
-        val cellWidth = usableWidth / columns
-        val cellHeight = usableHeight / rows
-
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+        val cellW = ((measuredWidth - 2 * margin) / columns).coerceAtLeast(1)
+        val cellH = (measuredHeight / rows).coerceAtLeast(1)
         for (i in 0 until childCount) {
             val child = getChildAt(i)
-            val lp = child.layoutParams as? LayoutParams ?: continue
-            val childWidth = (cellWidth * lp.spanX).toInt()
-            val childHeight = (cellHeight * lp.spanY).toInt()
-
+            val p = (child.layoutParams as CellParams).item.position
+            val inset = if (child is AppIconView) 0 else 2 * widgetInset
             child.measure(
-                MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(childHeight, MeasureSpec.EXACTLY)
+                MeasureSpec.makeMeasureSpec((cellW * p.spanX - inset).coerceAtLeast(1), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec((cellH * p.spanY - inset).coerceAtLeast(1), MeasureSpec.EXACTLY)
             )
         }
-        setMeasuredDimension(width, height)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val usableWidth = (r - l) - (marginHorizontalPx * 2)
-        val usableHeight = (b - t) - (marginVerticalPx * 2)
-
-        val cellWidth = usableWidth / columns
-        val cellHeight = usableHeight / rows
-
         for (i in 0 until childCount) {
             val child = getChildAt(i)
-            val lp = child.layoutParams as? LayoutParams ?: continue
-
-            val left = (marginHorizontalPx + lp.cellX * cellWidth).toInt()
-            val top = (marginVerticalPx + lp.cellY * cellHeight).toInt()
-            val right = left + (cellWidth * lp.spanX).toInt()
-            val bottom = top + (cellHeight * lp.spanY).toInt()
-
-            child.layout(left, top, right, bottom)
+            val bounds = cellBounds((child.layoutParams as CellParams).item.position)
+            val inset = if (child is AppIconView) 0 else widgetInset
+            val left = bounds.left.toInt() + inset
+            val top = bounds.top.toInt() + inset
+            val resized = child.width != child.measuredWidth || child.height != child.measuredHeight
+            child.layout(left, top, left + child.measuredWidth, top + child.measuredHeight)
+            if (resized && child is AppWidgetHostView) reportSize(child)
         }
     }
 
-    class LayoutParams(
-        val cellX: Int,
-        val cellY: Int,
-        val spanX: Int = 1,
-        val spanY: Int = 1
-    ) : ViewGroup.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
-
-    fun bindItems(
-        items: List<WorkspaceItem>,
-        allApps: List<AppInfo>,
-        iconEngine: IconEngine,
-        widgetManager: WidgetManager,
-        onAppClick: (AppInfo) -> Unit,
-        onAppLongClick: (AppInfo, View) -> Unit,
-        onFolderClick: (WorkspaceItem.Folder) -> Unit
-    ) {
-        removeAllViews()
-
-        for (item in items) {
-            when (item) {
-                is WorkspaceItem.AppIcon -> {
-                    val app = allApps.firstOrNull { it.packageName == item.packageName } ?: continue
-                    val iconView = AppIconView(context).apply {
-                        bind(app, iconEngine, IconShape.ROUNDED_SQUARE, showLabel = true)
-                        setOnClickListener { onAppClick(app) }
-                        setOnLongClickListener {
-                            onAppLongClick(app, this)
-                            true
-                        }
-                    }
-                    val lp = LayoutParams(item.position.cellX, item.position.cellY, 1, 1)
-                    addView(iconView, lp)
-                }
-
-                is WorkspaceItem.Folder -> {
-                    val folderView = AppIconView(context).apply {
-                        labelTextView.text = item.title
-                        labelTextView.setTextColor(Color.WHITE)
-                        iconImageView.setImageResource(android.R.drawable.ic_menu_agenda)
-                        iconImageView.setColorFilter(Color.parseColor("#4D88FF"))
-                        setOnClickListener { onFolderClick(item) }
-                    }
-                    val lp = LayoutParams(item.position.cellX, item.position.cellY, 1, 1)
-                    addView(folderView, lp)
-                }
-
-                is WorkspaceItem.Widget -> {
-                    try {
-                        val hostView = widgetManager.appWidgetHost.createView(
-                            context,
-                            item.appWidgetId,
-                            null
-                        )
-                        val lp = LayoutParams(
-                            item.position.cellX,
-                            item.position.cellY,
-                            item.position.spanX,
-                            item.position.spanY
-                        )
-                        addView(hostView, lp)
-                    } catch (_: Exception) {
-                        // Widget host error isolation
-                    }
-                }
-                is WorkspaceItem.Shortcut -> Unit
-            }
-        }
+    /** Lets a resized widget pick a layout that fits. */
+    private fun reportSize(widget: AppWidgetHostView) {
+        val density = resources.displayMetrics.density
+        val w = (widget.width / density).toInt()
+        val h = (widget.height / density).toInt()
+        @Suppress("DEPRECATION") // the replacement needs API 31
+        widget.updateAppWidgetSize(null, w, h, w, h)
     }
 }

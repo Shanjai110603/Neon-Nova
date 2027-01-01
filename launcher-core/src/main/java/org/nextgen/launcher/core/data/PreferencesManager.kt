@@ -5,81 +5,114 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "launcher_settings")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "launcher_settings")
+
+/** Snapshot of every user-facing launcher setting. */
+data class LauncherSettings(
+    val gridColumns: Int = 5,
+    val gridRows: Int = 6,
+    val dockColumns: Int = 5,
+    val iconSizeDp: Int = 56,
+    val showLabels: Boolean = true,
+    val iconShape: String = "ROUNDED_SQUARE",
+    val themeMode: String = "WALLPAPER",
+    val activeProfileId: String = "personal",
+    val layoutLocked: Boolean = false,
+    val drawerViewMode: String = "GRID",
+    val drawerColumns: Int = 4,
+    val lockHiddenApps: Boolean = false,
+    val reducedMotion: Boolean = false,
+    /** Gesture type name to action name; gestures that are absent use their default. */
+    val gestures: Map<String, String> = emptyMap()
+)
 
 /**
- * DataStore-backed preference manager supporting reactive settings updates across all components.
+ * DataStore-backed settings. [settings] is the single source of truth observed by the UI.
  */
 class PreferencesManager(private val context: Context) {
 
     companion object {
-        val KEY_GRID_COLUMNS = intPreferencesKey("grid_columns")
-        val KEY_GRID_ROWS = intPreferencesKey("grid_rows")
-        val KEY_DOCK_COLUMNS = intPreferencesKey("dock_columns")
-        val KEY_ICON_SIZE_DP = intPreferencesKey("icon_size_dp")
-        val KEY_SHOW_LABELS = booleanPreferencesKey("show_labels")
-        val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
-        val KEY_ACCENT_COLOR = intPreferencesKey("accent_color")
-        val KEY_ICON_PACK_PACKAGE = stringPreferencesKey("icon_pack_package")
-        val KEY_ICON_SHAPE = stringPreferencesKey("icon_shape")
-        val KEY_ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id")
-        val KEY_LAYOUT_LOCKED = booleanPreferencesKey("layout_locked")
-        val KEY_DRAWER_VIEW_MODE = stringPreferencesKey("drawer_view_mode")
-        val KEY_DRAWER_COLUMNS = intPreferencesKey("drawer_columns")
-        val KEY_BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
-        val KEY_REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
-        val KEY_DESKTOP_MODE = booleanPreferencesKey("desktop_mode_enabled")
-        val KEY_AI_PROVIDER = stringPreferencesKey("ai_provider_type")
-        val KEY_AUTOMATION_ENABLED = booleanPreferencesKey("automation_enabled")
+        private val GRID_COLUMNS = intPreferencesKey("grid_columns")
+        private val GRID_ROWS = intPreferencesKey("grid_rows")
+        private val DOCK_COLUMNS = intPreferencesKey("dock_columns")
+        private val ICON_SIZE_DP = intPreferencesKey("icon_size_dp")
+        private val SHOW_LABELS = booleanPreferencesKey("show_labels")
+        private val ICON_SHAPE = stringPreferencesKey("icon_shape")
+        private val THEME_MODE = stringPreferencesKey("theme_mode")
+        private val ACTIVE_PROFILE = stringPreferencesKey("active_profile_id")
+        private val LAYOUT_LOCKED = booleanPreferencesKey("layout_locked")
+        private val DRAWER_VIEW_MODE = stringPreferencesKey("drawer_view_mode")
+        private val DRAWER_COLUMNS = intPreferencesKey("drawer_columns")
+        private val LOCK_HIDDEN = booleanPreferencesKey("biometric_enabled")
+        private val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
+        private const val GESTURE_PREFIX = "gesture_"
     }
 
-    val gridColumns: Flow<Int> = context.dataStore.data.map { it[KEY_GRID_COLUMNS] ?: 5 }
-    val gridRows: Flow<Int> = context.dataStore.data.map { it[KEY_GRID_ROWS] ?: 6 }
-    val dockColumns: Flow<Int> = context.dataStore.data.map { it[KEY_DOCK_COLUMNS] ?: 5 }
-    val iconSizeDp: Flow<Int> = context.dataStore.data.map { it[KEY_ICON_SIZE_DP] ?: 56 }
-    val showLabels: Flow<Boolean> = context.dataStore.data.map { it[KEY_SHOW_LABELS] ?: true }
-    val themeMode: Flow<String> = context.dataStore.data.map { it[KEY_THEME_MODE] ?: "AMOLED_BLACK" }
-    val accentColor: Flow<Int> = context.dataStore.data.map { it[KEY_ACCENT_COLOR] ?: 0xFF4D88FF.toInt() }
-    val iconPackPackage: Flow<String> = context.dataStore.data.map { it[KEY_ICON_PACK_PACKAGE] ?: "" }
-    val iconShape: Flow<String> = context.dataStore.data.map { it[KEY_ICON_SHAPE] ?: "ROUNDED_SQUARE" }
-    val activeProfileId: Flow<String> = context.dataStore.data.map { it[KEY_ACTIVE_PROFILE_ID] ?: "personal" }
-    val isLayoutLocked: Flow<Boolean> = context.dataStore.data.map { it[KEY_LAYOUT_LOCKED] ?: false }
-    val drawerViewMode: Flow<String> = context.dataStore.data.map { it[KEY_DRAWER_VIEW_MODE] ?: "GRID" }
-    val drawerColumns: Flow<Int> = context.dataStore.data.map { it[KEY_DRAWER_COLUMNS] ?: 5 }
-    val isBiometricEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_BIOMETRIC_ENABLED] ?: false }
-    val isReducedMotion: Flow<Boolean> = context.dataStore.data.map { it[KEY_REDUCED_MOTION] ?: false }
-    val isDesktopMode: Flow<Boolean> = context.dataStore.data.map { it[KEY_DESKTOP_MODE] ?: false }
-    val aiProviderType: Flow<String> = context.dataStore.data.map { it[KEY_AI_PROVIDER] ?: "LOCAL_HEURISTIC" }
-    val isAutomationEnabled: Flow<Boolean> = context.dataStore.data.map { it[KEY_AUTOMATION_ENABLED] ?: true }
+    val settings: Flow<LauncherSettings> = context.dataStore.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map(::read)
+        .distinctUntilChanged()
 
-    suspend fun setGridColumns(cols: Int) = context.dataStore.edit { it[KEY_GRID_COLUMNS] = cols }
-    suspend fun setGridRows(rows: Int) = context.dataStore.edit { it[KEY_GRID_ROWS] = rows }
-    suspend fun setDockColumns(cols: Int) = context.dataStore.edit { it[KEY_DOCK_COLUMNS] = cols }
-    suspend fun setIconSizeDp(size: Int) = context.dataStore.edit { it[KEY_ICON_SIZE_DP] = size }
-    suspend fun setShowLabels(show: Boolean) = context.dataStore.edit { it[KEY_SHOW_LABELS] = show }
-    suspend fun setThemeMode(mode: String) = context.dataStore.edit { it[KEY_THEME_MODE] = mode }
-    suspend fun setAccentColor(color: Int) = context.dataStore.edit { it[KEY_ACCENT_COLOR] = color }
-    suspend fun setIconPackPackage(pkg: String) = context.dataStore.edit { it[KEY_ICON_PACK_PACKAGE] = pkg }
-    suspend fun setIconShape(shape: String) = context.dataStore.edit { it[KEY_ICON_SHAPE] = shape }
-    suspend fun setActiveProfileId(id: String) = context.dataStore.edit { it[KEY_ACTIVE_PROFILE_ID] = id }
-    suspend fun setLayoutLocked(locked: Boolean) = context.dataStore.edit { it[KEY_LAYOUT_LOCKED] = locked }
-    suspend fun setDrawerViewMode(mode: String) = context.dataStore.edit { it[KEY_DRAWER_VIEW_MODE] = mode }
-    suspend fun setDrawerColumns(cols: Int) = context.dataStore.edit { it[KEY_DRAWER_COLUMNS] = cols }
-    suspend fun setBiometricEnabled(enabled: Boolean) = context.dataStore.edit { it[KEY_BIOMETRIC_ENABLED] = enabled }
-    suspend fun setReducedMotion(reduced: Boolean) = context.dataStore.edit { it[KEY_REDUCED_MOTION] = reduced }
-    suspend fun setDesktopMode(enabled: Boolean) = context.dataStore.edit { it[KEY_DESKTOP_MODE] = enabled }
-    suspend fun setAiProviderType(type: String) = context.dataStore.edit { it[KEY_AI_PROVIDER] = type }
-    suspend fun setAutomationEnabled(enabled: Boolean) = context.dataStore.edit { it[KEY_AUTOMATION_ENABLED] = enabled }
+    private fun read(p: Preferences): LauncherSettings {
+        val d = LauncherSettings()
+        return LauncherSettings(
+            gridColumns = (p[GRID_COLUMNS] ?: d.gridColumns).coerceIn(3, 8),
+            gridRows = (p[GRID_ROWS] ?: d.gridRows).coerceIn(3, 9),
+            dockColumns = (p[DOCK_COLUMNS] ?: d.dockColumns).coerceIn(3, 7),
+            iconSizeDp = (p[ICON_SIZE_DP] ?: d.iconSizeDp).coerceIn(36, 72),
+            showLabels = p[SHOW_LABELS] ?: d.showLabels,
+            iconShape = p[ICON_SHAPE] ?: d.iconShape,
+            themeMode = p[THEME_MODE] ?: d.themeMode,
+            activeProfileId = p[ACTIVE_PROFILE] ?: d.activeProfileId,
+            layoutLocked = p[LAYOUT_LOCKED] ?: d.layoutLocked,
+            drawerViewMode = p[DRAWER_VIEW_MODE] ?: d.drawerViewMode,
+            drawerColumns = (p[DRAWER_COLUMNS] ?: d.drawerColumns).coerceIn(3, 7),
+            lockHiddenApps = p[LOCK_HIDDEN] ?: d.lockHiddenApps,
+            reducedMotion = p[REDUCED_MOTION] ?: d.reducedMotion,
+            gestures = p.asMap().entries
+                .filter { it.key.name.startsWith(GESTURE_PREFIX) }
+                .associate { it.key.name.removePrefix(GESTURE_PREFIX) to it.value.toString() }
+        )
+    }
 
+    /** Atomically applies [change] to the current settings and persists the result. */
+    suspend fun update(change: (LauncherSettings) -> LauncherSettings) {
+        context.dataStore.edit { p ->
+            val s = change(read(p))
+            p[GRID_COLUMNS] = s.gridColumns
+            p[GRID_ROWS] = s.gridRows
+            p[DOCK_COLUMNS] = s.dockColumns
+            p[ICON_SIZE_DP] = s.iconSizeDp
+            p[SHOW_LABELS] = s.showLabels
+            p[ICON_SHAPE] = s.iconShape
+            p[THEME_MODE] = s.themeMode
+            p[ACTIVE_PROFILE] = s.activeProfileId
+            p[LAYOUT_LOCKED] = s.layoutLocked
+            p[DRAWER_VIEW_MODE] = s.drawerViewMode
+            p[DRAWER_COLUMNS] = s.drawerColumns
+            p[LOCK_HIDDEN] = s.lockHiddenApps
+            p[REDUCED_MOTION] = s.reducedMotion
+            p.asMap().keys.filter { it.name.startsWith(GESTURE_PREFIX) }.forEach { p -= it }
+            for ((gesture, action) in s.gestures) p[stringPreferencesKey(GESTURE_PREFIX + gesture)] = action
+        }
+    }
+
+    /** Restores every setting except the hidden-app lock, which must not be removable by a reset. */
     suspend fun resetToDefaults() {
-        context.dataStore.edit { preferences ->
-            preferences.clear()
+        context.dataStore.edit { p ->
+            val lock = p[LOCK_HIDDEN]
+            p.clear()
+            if (lock != null) p[LOCK_HIDDEN] = lock
         }
     }
 }

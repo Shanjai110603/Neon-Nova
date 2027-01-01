@@ -1,0 +1,463 @@
+package org.nextgen.launcher
+
+import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Shader
+import android.os.Process
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import java.io.File
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.nextgen.launcher.core.data.LauncherSettings
+import org.nextgen.launcher.core.model.AppCategory
+import org.nextgen.launcher.core.model.WorkspaceItem
+import org.nextgen.launcher.features.settings.SettingsCategory
+import org.nextgen.launcher.features.workspace.LayoutStore
+import org.nextgen.launcher.ui.boundsIn
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.util.ReflectionHelpers
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = TestLauncherApplication::class, qualifiers = "w411dp-h891dp-420dpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class LauncherActivityTest {
+
+    private val app get() = RuntimeEnvironment.getApplication() as TestLauncherApplication
+    private lateinit var controller: ActivityController<LauncherActivity>
+    private val activity: LauncherActivity get() = controller.get()
+    private val layout get() = app.workspaceLayoutManager.state.value
+    private val finger by lazy { Finger(activity.dragLayer) }
+
+    private val apps = arrayOf(
+        testApp("phone", AppCategory.COMMUNICATION, 0xFF2E7D32.toInt()),
+        testApp("messages", AppCategory.COMMUNICATION, 0xFF1565C0.toInt()),
+        testApp("browser", AppCategory.PRODUCTIVITY, 0xFFEF6C00.toInt()),
+        testApp("camera", AppCategory.MEDIA, 0xFF6A1B9A.toInt()),
+        testApp("calendar", AppCategory.PRODUCTIVITY, 0xFFC62828.toInt()),
+        testApp("chess", AppCategory.GAMES, 0xFF4E342E.toInt()),
+        testApp("maps", AppCategory.TOOLS, 0xFF00838F.toInt()),
+        testApp("music", AppCategory.MEDIA, 0xFFAD1457.toInt()),
+        testApp("notes", AppCategory.PRODUCTIVITY, 0xFFF9A825.toInt()),
+        testApp("weather", AppCategory.TOOLS, 0xFF0277BD.toInt())
+    )
+
+    @Before
+    fun setUp() {
+        // The settings file outlives a single test, so start from known values.
+        update { LauncherSettings(reducedMotion = true) }
+        controller = Robolectric.buildActivity(LauncherActivity::class.java).setup()
+    }
+
+    @After
+    fun tearDown() {
+        controller.pause().stop().destroy()
+    }
+
+    private fun update(change: (LauncherSettings) -> LauncherSettings) {
+        runBlocking { app.preferencesManager.update(change) }
+        val expected = runBlocking { app.preferencesManager.settings.first() }
+        waitFor("settings to reach the UI") { app.uiState.value.settings == expected }
+    }
+
+    private fun loadApps() {
+        app.fakeApps.load(*apps)
+        waitFor("layout") { app.isLayoutReady.value && activity.dock.childCount > 0 }
+        layoutPass()
+    }
+
+    private fun layoutPass() {
+        finger.hold(50)
+        val root = activity.window.decorView
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, root.width, root.height)
+    }
+
+    private fun icon(name: String): WorkspaceItem =
+        (layout.items + layout.dock).first { (it as? WorkspaceItem.AppIcon)?.packageName == "com.$name" }
+
+    private fun boundsOf(item: WorkspaceItem): Rect {
+        layoutPass()
+        return (activity.workspace.viewFor(item.id) ?: activity.dock.viewFor(item.id))!!.boundsIn(activity.dragLayer)
+    }
+
+    private fun texts(view: View): List<String> = when {
+        view.visibility != View.VISIBLE -> emptyList()
+        view is TextView -> listOf(view.text.toString())
+        view is ViewGroup -> (0 until view.childCount).flatMap { texts(view.getChildAt(it)) }
+        else -> emptyList()
+    }
+
+    private fun clickText(text: String) {
+        fun find(view: View): View? = when {
+            view.visibility != View.VISIBLE -> null
+            view is TextView && view.text.toString().contains(text) -> view
+            view is ViewGroup -> (view.childCount - 1 downTo 0).firstNotNullOfOrNull { find(view.getChildAt(it)) }
+            else -> null
+        }
+        layoutPass()
+        var target: View? = find(activity.dragLayer) ?: error("No \"$text\" on screen")
+        while (target != null && !target.hasOnClickListeners()) target = target.parent as? View
+        target!!.performClick()
+        layoutPass()
+    }
+
+    @Test
+    fun homeIsFilledOnceAppsLoadAndIsSaved() {
+        assertEquals("Nothing to show before the app list arrives", 0, activity.dock.childCount)
+        loadApps()
+        assertEquals(
+            listOf("com.phone", "com.messages", "com.browser", "com.camera"),
+            layout.dock.map { (it as WorkspaceItem.AppIcon).packageName }
+        )
+        assertEquals(6, layout.items.size)
+
+        app.workspaceLayoutManager.removeItem(icon("chess").id)
+        val saved = LayoutStore(File(app.filesDir, "layout.json"))
+        waitFor("save") {
+            finger.hold(50)
+            saved.load() == layout
+        }
+    }
+
+    @Test
+    fun draggingOneIconOntoAnotherMakesAFolder() {
+        loadApps()
+        val from = boundsOf(icon("chess"))
+        val to = boundsOf(icon("maps"))
+        finger.longPressAndDrag(from.exactCenterX(), from.exactCenterY(), to.exactCenterX(), to.exactCenterY())
+        val folder = layout.items.filterIsInstance<WorkspaceItem.Folder>().single()
+        assertEquals(listOf("com.maps", "com.chess"), folder.items.map { it.packageName })
+        assertTrue("Dragging must not launch anything", app.fakeApps.launched.isEmpty())
+
+        activity.workspace.viewFor(folder.id)!!.performClick()
+        assertTrue(activity.folder.isOpen)
+        layoutPass()
+        assertTrue(texts(activity.folder).containsAll(listOf("Maps", "Chess")))
+
+        // Drag an app back out: the folder dissolves.
+        val child = (activity.folder.getChildAt(0) as ViewGroup).getChildAt(1).let { (it as ViewGroup).getChildAt(1) }
+            .boundsIn(activity.dragLayer)
+        finger.longPressAndDrag(child.exactCenterX(), child.exactCenterY(), 540f, 400f)
+        assertFalse(activity.folder.isOpen)
+        assertTrue(layout.items.none { it is WorkspaceItem.Folder })
+        assertEquals(6, layout.items.size)
+    }
+
+    @Test
+    fun iconsMoveBetweenHomeAndDock() {
+        loadApps()
+        val from = boundsOf(icon("phone"))
+        finger.longPressAndDrag(from.exactCenterX(), from.exactCenterY(), 540f, 500f)
+        assertEquals(3, layout.dock.size)
+        assertTrue(layout.items.any { it.id == icon("phone").id })
+
+        val back = boundsOf(icon("phone"))
+        val dock = activity.dock
+        finger.longPressAndDrag(back.exactCenterX(), back.exactCenterY(), dock.right - 30f, dock.top + dock.height / 2f)
+        assertEquals("com.phone", (layout.dock.last() as WorkspaceItem.AppIcon).packageName)
+    }
+
+    @Test
+    fun droppingOnRemoveCanBeUndone() {
+        loadApps()
+        val from = boundsOf(icon("notes"))
+        finger.longPressAndDrag(from.exactCenterX(), from.exactCenterY(), 540f, 60f)
+        assertEquals(5, layout.items.size)
+        clickText("Undo")
+        assertEquals(6, layout.items.size)
+    }
+
+    @Test
+    fun aLockedLayoutCannotBeChanged() {
+        loadApps()
+        update { it.copy(layoutLocked = true) }
+        val before = layout
+        val from = boundsOf(icon("notes"))
+        finger.longPressAndDrag(from.exactCenterX(), from.exactCenterY(), 540f, 500f)
+        assertEquals(before, layout)
+        assertTrue(activity.dragLayer.menu.isShowing)
+        assertFalse(texts(activity.dragLayer.menu).contains("Remove from home"))
+    }
+
+    @Test
+    fun swipingUpFromAnIconOpensTheDrawerWithoutLaunching() {
+        loadApps()
+        val at = boundsOf(icon("maps"))
+        finger.swipe(at.exactCenterX(), at.exactCenterY(), at.exactCenterX(), at.exactCenterY() - 700)
+        assertTrue(activity.drawer.isOpen)
+        assertTrue(app.fakeApps.launched.isEmpty())
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertFalse(activity.drawer.isOpen)
+
+        finger.tap(at.exactCenterX(), at.exactCenterY())
+        assertEquals(listOf("com.maps"), app.fakeApps.launched)
+    }
+
+    @Test
+    fun doubleTapFollowsItsSetting() {
+        loadApps()
+        finger.tap(540f, 300f)
+        finger.tap(540f, 300f)
+        assertTrue(activity.palette.isOpen)
+        activity.palette.close()
+
+        update { it.copy(gestures = mapOf("DOUBLE_TAP" to "OPEN_SETTINGS")) }
+        finger.hold(1000)
+        finger.tap(540f, 300f)
+        finger.tap(540f, 300f)
+        assertTrue(activity.settings.isOpen)
+    }
+
+    @Test
+    fun horizontalSwipesChangePage() {
+        loadApps()
+        finger.swipe(900f, 400f, 200f, 420f)
+        assertEquals(1, activity.workspace.currentPage)
+        assertFalse(activity.drawer.isOpen)
+    }
+
+    @Test
+    fun changingSettingsChangesTheHomeScreen() {
+        loadApps()
+        val before = boundsOf(icon("maps")).width()
+        update { it.copy(gridColumns = 7, showLabels = false) }
+        assertTrue(boundsOf(icon("maps")).width() < before)
+        assertFalse(texts(activity.workspace).contains("Maps"))
+        update { it.copy(drawerViewMode = "LIST") }
+        activity.onOpenAppDrawer()
+        layoutPass()
+        assertTrue(texts(activity.drawer).contains("Weather"))
+    }
+
+    @Test
+    fun backInSettingsReturnsToTheSectionList() {
+        loadApps()
+        activity.onOpenSettings()
+        clickText("Icons")
+        assertEquals(SettingsCategory.ICONS, activity.settings.category)
+        clickText("Labels on home screen")
+        waitFor("label setting") { !app.uiState.value.settings.showLabels }
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertTrue(activity.settings.isOpen)
+        assertNull(activity.settings.category)
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertFalse(activity.settings.isOpen)
+    }
+
+    @Test
+    fun hiddenAppsDisappearEverywhere() {
+        loadApps()
+        app.fakeApps.setAppHidden(apps.first { it.packageName == "com.chess" }, true)
+        waitFor("prune") { layout.items.size == 5 }
+        assertTrue(activity.drawer.shownApps.none { it.packageName == "com.chess" })
+        assertTrue(runBlocking { app.searchEngine.query("chess") }.none { it.app != null })
+
+        activity.openHiddenApps()
+        waitFor("hidden apps page") { activity.hiddenApps.isOpen }
+        assertEquals(listOf("com.chess"), activity.hiddenApps.items.map { it.packageName })
+    }
+
+    @Test
+    fun lockedHiddenAppsStayClosedWithoutAnUnlock() {
+        loadApps()
+        update { it.copy(lockHiddenApps = true) }
+        activity.openHiddenApps()
+        waitFor("unlock prompt") {
+            activity.supportFragmentManager.findFragmentByTag("androidx.biometric.BiometricFragment") != null
+        }
+        assertFalse(activity.hiddenApps.isOpen)
+
+        activity.switchProfile("private")
+        finger.hold(100)
+        assertEquals("personal", app.profileManager.activeProfile.value.id)
+        activity.setHiddenAppsLock(false)
+        finger.hold(100)
+        assertTrue("The lock cannot be removed without an unlock", app.uiState.value.settings.lockHiddenApps)
+    }
+
+    @Test
+    fun uninstalledAppsLeaveTheHomeScreen() {
+        loadApps()
+        app.fakeApps.uninstall("com.phone")
+        waitFor("prune") { layout.dock.size == 3 }
+        assertEquals(3, activity.dock.childCount)
+    }
+
+    @Test
+    fun profilesFilterTheDrawerAndChangeTheTheme() {
+        loadApps()
+        activity.switchProfile("work")
+        waitFor("profile") { app.uiState.value.profile.id == "work" }
+        waitFor("drawer") { activity.drawer.shownApps.none { it.category == AppCategory.GAMES } }
+        assertEquals("nordic_light", app.uiState.value.theme.id)
+        assertTrue(runBlocking { app.searchEngine.query("chess") }.none { it.app != null })
+    }
+
+    @Test
+    fun commandsRunWithTheirParametersAndResetAsksFirst() {
+        loadApps()
+        activity.onOpenCommandPalette()
+        activity.palette.field.setText("open maps")
+        activity.palette.field.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_GO)
+        assertEquals(listOf("com.maps"), app.fakeApps.launched)
+        assertFalse(activity.palette.isOpen)
+
+        app.workspaceLayoutManager.removeItem(icon("maps").id)
+        activity.onOpenCommandPalette()
+        activity.palette.field.setText("reset home screen layout")
+        activity.palette.field.setText("reset home")
+        activity.palette.field.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_GO)
+        finger.hold(50)
+        assertEquals("Nothing happens before confirming", 5, layout.items.size)
+        assertNotNull(ShadowAlertDialog.getShownDialogs().lastOrNull() ?: org.robolectric.shadows.ShadowDialog.getLatestDialog())
+    }
+
+    @Test
+    fun searchShowsAppsAndCalculations() {
+        loadApps()
+        activity.onOpenSearch()
+        activity.search.field.setText("mpas")
+        waitFor("typo match") { activity.search.results.firstOrNull()?.app?.packageName == "com.maps" }
+        activity.search.field.setText("200 + 10%")
+        waitFor("calculation") { activity.search.results.firstOrNull()?.title == "= 220" }
+    }
+
+    @Test
+    fun widgetsCanBeAddedResizedAndRemoved() {
+        val manager = shadowOf(AppWidgetManager.getInstance(app))
+        val info = AppWidgetProviderInfo().apply {
+            provider = ComponentName(app.packageName, "TestWidget")
+            initialLayout = android.R.layout.simple_list_item_1
+            minWidth = 300
+            minHeight = 100
+            ReflectionHelpers.setField(this, "providerInfo", ActivityInfo().apply {
+                packageName = app.packageName
+                name = "TestWidget"
+                nonLocalizedLabel = "Test widget"
+                applicationInfo = app.applicationInfo
+            })
+        }
+        manager.addInstalledProvidersForProfile(Process.myUserHandle(), info)
+        manager.putWidgetInfo(7, info)
+        shadowOf(app.widgetManager.appWidgetHost).setAppWidgetIdToAllocate(7)
+        loadApps()
+        finger.down(540f, 300f)
+        finger.hold(700)
+        finger.up(540f, 300f)
+        clickText("Widgets")
+        waitFor("widget list") { activity.widgetPicker.items.isNotEmpty() }
+        clickText("Test widget")
+        assertTrue("Nothing is placed before the user allows it", layout.items.none { it is WorkspaceItem.Widget })
+        val request = shadowOf(activity).nextStartedActivity
+        assertEquals(AppWidgetManager.ACTION_APPWIDGET_BIND, request.action)
+        shadowOf(activity).receiveResult(request, Activity.RESULT_OK, null)
+        val widget = layout.items.filterIsInstance<WorkspaceItem.Widget>().single()
+        assertEquals(2, widget.position.spanX)
+        val bounds = boundsOf(widget)
+
+        finger.down(bounds.exactCenterX(), bounds.exactCenterY())
+        finger.hold(700)
+        finger.up(bounds.exactCenterX(), bounds.exactCenterY())
+        clickText("Resize")
+        val cell = activity.workspace.currentPageView.cellHeight
+        finger.down(bounds.exactCenterX(), bounds.bottom.toFloat())
+        finger.move(bounds.exactCenterX(), bounds.bottom + cell.toFloat())
+        finger.up(bounds.exactCenterX(), bounds.bottom + cell.toFloat())
+        assertEquals(2, layout.find(widget.id)!!.position.spanY)
+        finger.tap(540f, 1700f)
+
+        finger.longPressAndDrag(bounds.exactCenterX(), bounds.exactCenterY(), 540f, 60f)
+        assertNull(layout.find(widget.id))
+    }
+
+    @Test
+    fun homeSurvivesRecreation() {
+        loadApps()
+        controller.recreate()
+        waitFor("rebind") { activity.dock.childCount == 4 }
+    }
+
+    /** Writes PNGs for a person to look at when -Dscreenshots=<dir> is given. */
+    @Test
+    fun screenshots() {
+        val dir = System.getProperty("screenshots")?.let(::File) ?: return
+        dir.mkdirs()
+        loadApps()
+        shoot(dir, "home")
+        val maps = boundsOf(icon("maps"))
+        finger.down(maps.exactCenterX(), maps.exactCenterY())
+        finger.hold(700)
+        finger.up(maps.exactCenterX(), maps.exactCenterY())
+        shoot(dir, "menu")
+        activity.dragLayer.menu.dismiss()
+        for (name in listOf("chess", "music")) {
+            val from = boundsOf(icon(name))
+            val to = (layout.items.firstOrNull { it is WorkspaceItem.Folder } ?: icon("maps")).let(::boundsOf)
+            finger.longPressAndDrag(from.exactCenterX(), from.exactCenterY(), to.exactCenterX(), to.exactCenterY())
+        }
+        shoot(dir, "home-folder")
+        activity.workspace.viewFor(layout.items.first { it is WorkspaceItem.Folder }.id)!!.performClick()
+        shoot(dir, "folder")
+        activity.folder.close()
+        activity.onOpenAppDrawer()
+        shoot(dir, "drawer")
+        update { it.copy(drawerViewMode = "LIST", themeMode = "DARK") }
+        shoot(dir, "drawer-list-dark")
+        activity.onOpenSearch()
+        activity.search.field.setText("ca")
+        waitFor("results") { activity.search.results.isNotEmpty() }
+        shoot(dir, "search-dark")
+        activity.onOpenCommandPalette()
+        shoot(dir, "commands-dark")
+        activity.onOpenSettings()
+        shoot(dir, "settings-dark")
+        clickText("Icons")
+        shoot(dir, "settings-icons-dark")
+        activity.settings.show(SettingsCategory.GESTURES)
+        shoot(dir, "settings-gestures-dark")
+    }
+
+    private fun shoot(dir: File, name: String) {
+        repeat(5) {
+            Thread.sleep(40) // icons render on a background thread
+            layoutPass()
+        }
+        val view = activity.dragLayer
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawPaint(Paint().apply {
+            shader = LinearGradient(0f, 0f, view.width.toFloat(), view.height.toFloat(), 0xFF27406B.toInt(), 0xFFB0657A.toInt(), Shader.TileMode.CLAMP)
+        })
+        view.draw(canvas)
+        File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}

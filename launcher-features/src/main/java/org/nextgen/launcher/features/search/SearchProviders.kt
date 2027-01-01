@@ -1,9 +1,10 @@
 package org.nextgen.launcher.features.search
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
-import org.nextgen.launcher.core.data.AppRepository
 import org.nextgen.launcher.core.model.AppInfo
 
 interface SearchProvider {
@@ -12,106 +13,68 @@ interface SearchProvider {
 }
 
 /**
- * Searches installed applications with fuzzy matching and Tamil phonetic transliteration.
+ * Searches visible apps with fuzzy matching. Tamil and Latin spellings match each other in both directions.
  */
 class AppSearchProvider(
-    private val appRepository: AppRepository
+    private val visibleApps: () -> List<AppInfo>,
+    private val onLaunch: (Context, AppInfo) -> Unit
 ) : SearchProvider {
     override val providerId: String = "apps"
 
     override suspend fun search(query: String): List<SearchResult> {
         if (query.isBlank()) return emptyList()
-
-        val allApps = appRepository.appsFlow.value
         val queryVariants = TamilTransliteration.getTransliteratedVariants(query)
-        val results = mutableListOf<SearchResult>()
 
-        for (app in allApps) {
-            var highestScore = 0f
-            for (variant in queryVariants) {
-                val score = FuzzyMatcher.score(app.displayLabel, variant)
-                if (score > highestScore) highestScore = score
+        return visibleApps().mapNotNull { app ->
+            val labels = if (TamilTransliteration.containsTamil(app.displayLabel)) {
+                TamilTransliteration.getTransliteratedVariants(app.displayLabel)
+            } else {
+                listOf(app.displayLabel)
             }
-
-            if (highestScore > 0f) {
-                results.add(
-                    SearchResult(
-                        id = "app:${app.id}",
-                        title = app.displayLabel,
-                        subtitle = app.category.displayName,
-                        icon = app.icon,
-                        type = SearchResultType.APPLICATION,
-                        score = highestScore,
-                        onClick = { ctx -> appRepository.launchApp(ctx, app) }
-                    )
-                )
-            }
+            val score = labels.maxOf { label -> queryVariants.maxOf { FuzzyMatcher.score(label, it) } }
+            if (score <= 0f) return@mapNotNull null
+            SearchResult(
+                id = "app:${app.id}",
+                title = app.displayLabel,
+                subtitle = app.category.displayName,
+                app = app,
+                type = SearchResultType.APPLICATION,
+                // Frequently used apps win ties without outranking a better text match.
+                score = score + minOf(app.launchCount, 50) / 50f,
+                onClick = { ctx -> onLaunch(ctx, app) }
+            )
         }
-        return results.sortedByDescending { it.score }
     }
 }
 
 /**
- * Instant calculator search provider (e.g. "45 * 2", "sqrt(144)", "15% of 300").
+ * Instant calculator results (e.g. "45 * 2", "sqrt(144)", "15% of 300"). Tapping copies the answer.
  */
 class CalculatorSearchProvider : SearchProvider {
     override val providerId: String = "calculator"
 
     override suspend fun search(query: String): List<SearchResult> {
         val q = query.trim()
-        val result = evaluateMathExpression(q) ?: return emptyList()
-
+        val (title, answer) = when (val result = Calculator.evaluate(q)) {
+            null -> return emptyList()
+            is Calculator.Result.Value -> "= ${result.text}" to result.text
+            Calculator.Result.DivisionByZero -> "Cannot divide by zero" to null
+        }
         return listOf(
             SearchResult(
                 id = "calc:$q",
-                title = "= $result",
-                subtitle = "Calculation: $q",
+                title = title,
+                subtitle = if (answer != null) "Tap to copy" else q,
                 type = SearchResultType.CALCULATION,
-                score = 95.0f,
+                score = 105f,
                 onClick = { ctx ->
-                    // Copy result to clipboard
-                    val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                    val clip = android.content.ClipData.newPlainText("Calculation", result)
-                    clipboard?.setPrimaryClip(clip)
+                    if (answer != null) {
+                        ctx.getSystemService(ClipboardManager::class.java)
+                            .setPrimaryClip(ClipData.newPlainText("Calculation", answer))
+                    }
                 }
             )
         )
-    }
-
-    private fun evaluateMathExpression(expr: String): String? {
-        val clean = expr.replace(" ", "").lowercase()
-        if (!clean.any { it in "+-*/%^" }) return null
-
-        return try {
-            // Check percent of: "15% of 200" or "15%*200"
-            if (clean.contains("%")) {
-                val parts = clean.split("%", "*", "of").filter { it.isNotBlank() }
-                if (parts.size == 2) {
-                    val p = parts[0].toDoubleOrNull() ?: return null
-                    val total = parts[1].toDoubleOrNull() ?: return null
-                    val res = (p / 100.0) * total
-                    return if (res % 1.0 == 0.0) res.toLong().toString() else "%.2f".format(res)
-                }
-            }
-
-            // Simple arithmetic parser for +, -, *, /
-            val regex = Regex("([0-9.]+)([+\\-*/])([0-9.]+)")
-            val match = regex.matchEntire(clean) ?: return null
-            val left = match.groupValues[1].toDouble()
-            val op = match.groupValues[2]
-            val right = match.groupValues[3].toDouble()
-
-            val res = when (op) {
-                "+" -> left + right
-                "-" -> left - right
-                "*" -> left * right
-                "/" -> if (right != 0.0) left / right else return "Cannot divide by 0"
-                else -> return null
-            }
-            if (res % 1.0 == 0.0) res.toLong().toString() else "%.3f".format(res)
-        } catch (_: Exception) {
-            null
-        }
     }
 }
 

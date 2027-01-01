@@ -1,17 +1,13 @@
 package org.nextgen.launcher.features.automation
 
-import android.content.Context
 import org.nextgen.launcher.features.profiles.ProfileManager
-import org.nextgen.launcher.features.themes.ThemeEngine
-import org.nextgen.launcher.features.themes.ThemePresets
 
 /**
  * Automation evaluation engine matching active conditions and executing configured actions.
  */
 class AutomationEngine(
-    private val context: Context,
     private val profileManager: ProfileManager,
-    private val themeEngine: ThemeEngine
+    private val onThemePreset: (presetId: String) -> Unit
 ) {
     private val rules = mutableListOf<AutomationRule>()
 
@@ -79,11 +75,8 @@ class AutomationEngine(
     private fun executeActions(actions: List<AutomationAction>) {
         for (action in actions) {
             when (action) {
-                is AutomationAction.SwitchProfile -> profileManager.switchProfile(action.profileId)
-                is AutomationAction.SetThemePreset -> {
-                    val preset = ThemePresets.ALL_PRESETS.firstOrNull { it.id == action.presetId }
-                    if (preset != null) themeEngine.applyPreset(preset)
-                }
+                is AutomationAction.SwitchProfile -> profileManager.activate(action.profileId)
+                is AutomationAction.SetThemePreset -> onThemePreset(action.presetId)
                 is AutomationAction.ToggleFlashlight -> Unit
                 is AutomationAction.LaunchApplication -> Unit
             }

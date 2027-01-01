@@ -1,23 +1,35 @@
 package org.nextgen.launcher.features.search
 
 /**
- * Phonetic transliteration table for Tamil (தமிழ்) and Tamil-English phonetic queries.
- * Enables users to search in Tamil script or Latin transliteration seamlessly.
+ * Romanises Tamil script so that Tamil and Latin spellings of an app name can find each other.
  */
 object TamilTransliteration {
 
-    private val TAMIL_TO_LATIN = mapOf(
-        "அ" to "a", "ஆ" to "aa", "இ" to "i", "ஈ" to "ee", "உ" to "u", "ஊ" to "oo",
-        "எ" to "e", "ஏ" to "ae", "ஐ" to "ai", "ஒ" to "o", "ஓ" to "oa", "ஔ" to "au",
-        "க" to "ka", "ங" to "nga", "ச" to "cha", "ஞ" to "nya", "ட" to "ta", "ண" to "na",
-        "த" to "tha", "ந" to "na", "ப" to "pa", "ம" to "ma", "ய" to "ya", "ர" to "ra",
-        "ல" to "la", "வ" to "va", "ழ" to "zha", "ள" to "la", "ற" to "ra", "ன" to "na",
-        "க்" to "k", "ச்" to "ch", "ட்" to "t", "த்" to "th", "ப்" to "p", "ம்" to "m"
+    private const val PULLI = '்'
+
+    private val VOWELS = mapOf(
+        'அ' to "a", 'ஆ' to "aa", 'இ' to "i", 'ஈ' to "ee", 'உ' to "u", 'ஊ' to "oo",
+        'எ' to "e", 'ஏ' to "e", 'ஐ' to "ai", 'ஒ' to "o", 'ஓ' to "o", 'ஔ' to "au"
     )
 
+    private val VOWEL_SIGNS = mapOf(
+        'ா' to "aa", 'ி' to "i", 'ீ' to "ee", 'ு' to "u", 'ூ' to "oo",
+        'ெ' to "e", 'ே' to "e", 'ை' to "ai", 'ொ' to "o", 'ோ' to "o", 'ௌ' to "au"
+    )
+
+    private val CONSONANTS = mapOf(
+        'க' to "k", 'ங' to "ng", 'ச' to "ch", 'ஞ' to "ny", 'ட' to "t", 'ண' to "n",
+        'த' to "th", 'ந' to "n", 'ப' to "p", 'ம' to "m", 'ய' to "y", 'ர' to "r",
+        'ல' to "l", 'வ' to "v", 'ழ' to "zh", 'ள' to "l", 'ற' to "r", 'ன' to "n",
+        'ஜ' to "j", 'ஷ' to "sh", 'ஸ' to "s", 'ஹ' to "h"
+    )
+
+    /** Tamil writes voiced and unvoiced stops with one letter; between vowels they are usually voiced. */
+    private val VOICED = mapOf('க' to "g", 'ச' to "s", 'ட' to "d", 'த' to "dh", 'ப' to "b")
+
     private val LATIN_TO_TAMIL_COMMON = mapOf(
-        "kamera" to "கேமரா",
         "camera" to "கேமரா",
+        "kamera" to "கேமரா",
         "padam" to "படம்",
         "vanakkam" to "வணக்கம்",
         "settings" to "அமைப்புகள்",
@@ -25,27 +37,49 @@ object TamilTransliteration {
         "contacts" to "தொடர்புகள்",
         "files" to "கோப்புகள்",
         "calc" to "கால்குலேட்டர்",
+        "calculator" to "கால்குலேட்டர்",
         "browser" to "உலாவி",
         "notes" to "குறிப்புகள்"
     )
 
-    /**
-     * Translates a Latin search term into Tamil phonetic equivalent or expands query.
-     */
+    fun containsTamil(text: String): Boolean = text.any { it in '\u0B80'..'\u0BFF' }
+
+    /** Returns the normalised text followed by every alternative spelling worth searching for. */
     fun getTransliteratedVariants(query: String): List<String> {
         val q = query.trim().lowercase()
-        val variants = mutableListOf(q)
+        val variants = linkedSetOf(q)
+        LATIN_TO_TAMIL_COMMON[q]?.let(variants::add)
 
-        // Check common terms dictionary
-        LATIN_TO_TAMIL_COMMON[q]?.let { variants.add(it) }
-
-        // Reverse lookup if Tamil characters entered
-        for ((tamil, latin) in TAMIL_TO_LATIN) {
-            if (q.contains(tamil)) {
-                variants.add(q.replace(tamil, latin))
+        if (containsTamil(q)) {
+            LATIN_TO_TAMIL_COMMON.filterValues { it == q }.keys.let(variants::addAll)
+            for (voiced in listOf(false, true)) {
+                val roman = romanise(q, voiced)
+                variants += roman
+                // People rarely type long vowels: "aa" is usually just "a".
+                variants += roman.replace("aa", "a").replace("ee", "i").replace("oo", "u")
             }
         }
+        return variants.toList()
+    }
 
-        return variants.distinct()
+    private fun romanise(text: String, voiced: Boolean): String = buildString {
+        // Joins two-part vowel signs that some keyboards type as separate characters.
+        val s = text.replace("\u0BC6\u0BBE", "\u0BCA").replace("\u0BC7\u0BBE", "\u0BCB").replace("\u0BC6\u0BD7", "\u0BCC")
+        for ((i, c) in s.withIndex()) {
+            val next = s.getOrNull(i + 1)
+            val base = CONSONANTS[c]
+            when {
+                base != null -> {
+                    val previous = s.getOrNull(i - 1)
+                    val betweenVowels = previous != null && previous != PULLI && next != PULLI &&
+                        (previous in CONSONANTS || previous in VOWELS || previous in VOWEL_SIGNS)
+                    append(if (voiced && betweenVowels) VOICED[c] ?: base else base)
+                    if (next != PULLI && next !in VOWEL_SIGNS) append('a')
+                }
+                c in VOWELS -> append(VOWELS[c])
+                c in VOWEL_SIGNS -> append(VOWEL_SIGNS[c])
+                c != PULLI -> append(c)
+            }
+        }
     }
 }

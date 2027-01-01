@@ -24,7 +24,9 @@ data class AppInfo(
     val lastUpdateTime: Long = 0L,
     val launchCount: Int = 0,
     val lastLaunchTime: Long = 0L,
-    val userHandle: UserHandle? = null
+    val userHandle: UserHandle? = null,
+    /** [OWNER] for the primary user, otherwise the profile's stable serial number. */
+    val userSerial: Long = OWNER
 ) {
     val displayLabel: String
         get() = customLabel ?: label
@@ -38,5 +40,13 @@ data class AppInfo(
         return displayLabel.lowercase().contains(q) ||
                 packageName.lowercase().contains(q) ||
                 category.displayName.lowercase().contains(q)
+    }
+
+    companion object {
+        const val OWNER = 0L
+
+        /** Unique per component and user, so personal and work copies never collide. */
+        fun idOf(packageName: String, activityName: String, userSerial: Long): String =
+            "$packageName/$activityName#$userSerial"
     }
 }

@@ -33,4 +33,14 @@ class TamilTransliterationTest {
         val variants = TamilTransliteration.getTransliteratedVariants("arbitraryQuery")
         assertTrue("Original query should always be in variants", variants.contains("arbitraryquery"))
     }
+
+    @Test
+    fun wholeTamilWordsAreRomanised() {
+        assertTrue(TamilTransliteration.getTransliteratedVariants("படம்").contains("padam"))
+        assertTrue(TamilTransliteration.getTransliteratedVariants("வணக்கம்").contains("vanakkam"))
+        assertTrue(TamilTransliteration.getTransliteratedVariants("கேமரா").contains("camera"))
+        for (variant in TamilTransliteration.getTransliteratedVariants("தமிழ்").drop(1)) {
+            assertTrue("$variant still mixes scripts", !TamilTransliteration.containsTamil(variant))
+        }
+    }
 }

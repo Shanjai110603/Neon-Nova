@@ -1,64 +1,23 @@
 package org.nextgen.launcher.features.search
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CancellationException
 
 /**
- * Universal search engine coordinating multiple providers with ranking,
- * exclusion lists, and recent history.
+ * Runs every provider and ranks the combined results. Apps are filtered by the providers' own source,
+ * so hidden apps never reach this class.
  */
-class UniversalSearchEngine(
-    private val providers: List<SearchProvider>
-) {
-    private val _searchResults = MutableStateFlow<List<SearchResult>>(emptyList())
-    val searchResults: StateFlow<List<SearchResult>> = _searchResults.asStateFlow()
+class UniversalSearchEngine(private val providers: List<SearchProvider>) {
 
-    private val searchHistory = mutableListOf<String>()
-    private val excludedPackages = mutableSetOf<String>()
-
-    fun setExcludedPackages(packages: Set<String>) {
-        excludedPackages.clear()
-        excludedPackages.addAll(packages)
-    }
-
-    suspend fun query(text: String) {
-        if (text.isBlank()) {
-            _searchResults.value = emptyList()
-            return
-        }
-
-        val aggregated = mutableListOf<SearchResult>()
-        for (provider in providers) {
+    suspend fun query(text: String): List<SearchResult> {
+        if (text.isBlank()) return emptyList()
+        return providers.flatMap { provider ->
             try {
-                val results = provider.search(text)
-                for (r in results) {
-                    // Check exclusion filter
-                    if (r.id.startsWith("app:")) {
-                        val pkg = r.id.removePrefix("app:").substringBefore("/")
-                        if (excludedPackages.contains(pkg)) continue
-                    }
-                    aggregated.add(r)
-                }
+                provider.search(text)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
-                // Provider failure isolation
+                emptyList() // one failing provider must not break search
             }
-        }
-
-        // Sort globally by score
-        aggregated.sortByDescending { it.score }
-        _searchResults.value = aggregated
-
-        // Add to history if non-empty
-        if (text.length >= 2 && !searchHistory.contains(text)) {
-            searchHistory.add(0, text)
-            if (searchHistory.size > 20) searchHistory.removeAt(searchHistory.lastIndex)
-        }
-    }
-
-    fun getRecentSearches(): List<String> = searchHistory.toList()
-
-    fun clearHistory() {
-        searchHistory.clear()
+        }.sortedByDescending { it.score }
     }
 }

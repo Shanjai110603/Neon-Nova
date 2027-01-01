@@ -34,6 +34,10 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        // ./gradlew :launcher-app:testDebugUnitTest -Pscreenshots=<dir> also writes screenshots
+        unitTests.all { test ->
+            (project.findProperty("screenshots") as String?)?.let { test.systemProperty("screenshots", it) }
+        }
     }
 
     kotlinOptions {

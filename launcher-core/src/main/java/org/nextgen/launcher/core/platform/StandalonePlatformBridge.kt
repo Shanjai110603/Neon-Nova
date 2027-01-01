@@ -2,17 +2,18 @@ package org.nextgen.launcher.core.platform
 
 import android.annotation.SuppressLint
 import android.app.admin.DevicePolicyManager
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.Uri
-import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.UserHandle
 import android.os.UserManager
@@ -38,21 +39,21 @@ class StandalonePlatformBridge(private val context: Context) :
     private val devicePolicyManager: DevicePolicyManager? = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
     private val userManager: UserManager? = context.getSystemService(Context.USER_SERVICE) as? UserManager
     private val cameraManager: CameraManager? = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
-    private val wifiManager: WifiManager? = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     private val powerManager: PowerManager? = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+
+    /** Opt-in admin used only for [lockScreen]. */
+    val deviceAdminComponent = ComponentName(context.packageName, "org.nextgen.launcher.admin.LauncherDeviceAdminReceiver")
 
     fun getCapabilities(): PlatformCapabilities {
         return PlatformCapabilities(
             isAospPlatformIntegrated = false,
             canSilentInstall = false,
             canLockScreenPrivileged = false,
-            canToggleSystemRadios = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q,
+            canToggleSystemRadios = false,
             hasUsageStatsAccess = checkUsageStatsPermission(),
             hasNotificationAccess = checkNotificationListenerPermission(),
             hasOverlayPermission = Settings.canDrawOverlays(context),
-            hasDeviceAdmin = devicePolicyManager?.isAdminActive(
-                android.content.ComponentName(context, "org.nextgen.launcher.admin.LauncherDeviceAdminReceiver")
-            ) ?: false
+            hasDeviceAdmin = devicePolicyManager?.isAdminActive(deviceAdminComponent) ?: false
         )
     }
 
@@ -126,20 +127,12 @@ class StandalonePlatformBridge(private val context: Context) :
 
     // IWindowManagerBridge Implementation
     override fun lockScreen(): Boolean {
-        // Standalone fallback: If device admin is active, call lockNow. Otherwise open display settings.
+        // Needs the opt-in device admin; callers explain how to enable it when this returns false.
         return try {
-            if (devicePolicyManager != null && getCapabilities().hasDeviceAdmin) {
-                devicePolicyManager.lockNow()
-                true
-            } else {
-                // Cannot lock directly without admin / accessibility. Open settings.
-                val intent = Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-                false
-            }
-        } catch (_: Exception) {
+            if (devicePolicyManager?.isAdminActive(deviceAdminComponent) != true) return false
+            devicePolicyManager.lockNow()
+            true
+        } catch (_: SecurityException) {
             false
         }
     }
@@ -207,57 +200,50 @@ class StandalonePlatformBridge(private val context: Context) :
         }
     }
 
-    @Suppress("DEPRECATION")
-    override fun setWifiEnabled(enabled: Boolean): Boolean {
-        return if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            try {
-                wifiManager?.isWifiEnabled = enabled
-                true
-            } catch (_: Exception) {
-                false
+    // Ordinary apps cannot switch radios on current Android, so these open the system controls.
+    override fun setWifiEnabled(enabled: Boolean): Boolean = openSettings(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS
+    )
+
+    override fun setBluetoothEnabled(enabled: Boolean): Boolean = openSettings(Settings.ACTION_BLUETOOTH_SETTINGS)
+
+    private fun openSettings(action: String): Boolean = try {
+        context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    private val torchCameraId: String? by lazy {
+        try {
+            cameraManager?.cameraIdList?.firstOrNull { id ->
+                cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             }
-        } else {
-            // Android 10+ requires Panel or Settings
-            try {
-                val intent = Intent(Settings.Panel.ACTION_WIFI).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-                true
-            } catch (_: Exception) {
-                false
-            }
+        } catch (_: Exception) {
+            null
         }
     }
 
-    @SuppressLint("MissingPermission")
-    override fun setBluetoothEnabled(enabled: Boolean): Boolean {
-        val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        val adapter = bluetoothManager?.adapter
-        return if (adapter != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            try {
-                @Suppress("DEPRECATION")
-                if (enabled) adapter.enable() else adapter.disable()
-            } catch (_: Exception) {
-                false
+    /** Last torch state reported by the system, including changes made outside the launcher. */
+    @Volatile
+    var isTorchOn: Boolean = false
+        private set
+
+    init {
+        cameraManager?.registerTorchCallback(object : CameraManager.TorchCallback() {
+            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                if (cameraId == torchCameraId) isTorchOn = enabled
             }
-        } else {
-            try {
-                val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-                true
-            } catch (_: Exception) {
-                false
-            }
-        }
+        }, Handler(Looper.getMainLooper()))
     }
+
+    fun toggleTorch(): Boolean = setTorchMode(!isTorchOn)
 
     override fun setTorchMode(enabled: Boolean): Boolean {
         return try {
-            val cameraId = cameraManager?.cameraIdList?.firstOrNull() ?: return false
-            cameraManager.setTorchMode(cameraId, enabled)
+            val cameraId = torchCameraId ?: return false
+            cameraManager?.setTorchMode(cameraId, enabled) ?: return false
+            isTorchOn = enabled
             true
         } catch (_: Exception) {
             false

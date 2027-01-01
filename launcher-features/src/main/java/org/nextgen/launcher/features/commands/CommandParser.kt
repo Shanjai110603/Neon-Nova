@@ -1,7 +1,7 @@
 package org.nextgen.launcher.features.commands
 
 /**
- * Natural language command parser extracting intent, target entity, and parameters.
+ * Matches typed text to commands by whole words, so "clock" never triggers "lock".
  */
 class CommandParser(
     private val commandRegistry: CommandRegistry
@@ -12,49 +12,42 @@ class CommandParser(
         val parameters: Map<String, String>
     )
 
-    fun parse(input: String): ParsedCommand? {
-        val clean = input.trim().lowercase()
-        if (clean.isBlank()) return null
+    /** Returns the command the text asks for, or null if it is not a complete command. */
+    fun parse(input: String): ParsedCommand? = rank(input).firstOrNull()?.takeIf { it.confidence >= COMPLETE }
 
-        var bestMatch: LauncherCommand? = null
-        var highestScore = 0f
-        val params = mutableMapOf<String, String>()
+    /** Ranked commands to show while typing, including partially typed ones. */
+    fun suggest(input: String): List<ParsedCommand> =
+        if (input.isBlank()) commandRegistry.getAllCommands().map { ParsedCommand(it, 0f, emptyMap()) } else rank(input)
 
-        for (cmd in commandRegistry.getAllCommands()) {
-            for (kw in cmd.keywords) {
-                val score = calculateKeywordSimilarity(clean, kw)
-                if (score > highestScore) {
-                    highestScore = score
-                    bestMatch = cmd
+    private fun rank(input: String): List<ParsedCommand> {
+        val words = words(input)
+        if (words.isEmpty()) return emptyList()
+        return commandRegistry.getAllCommands()
+            .map { ParsedCommand(it, score(words, it), it.extractParameters(words)) }
+            .filter { it.confidence > 0f }
+            .sortedByDescending { it.confidence }
+    }
 
-                    // Extract parameters (e.g. "switch profile to work" -> profile: work)
-                    if (clean.contains("profile") || clean.contains("mode")) {
-                        val parts = clean.split("to", "mode", "profile", "set").map { it.trim() }.filter { it.isNotBlank() }
-                        if (parts.isNotEmpty()) {
-                            params["target"] = parts.last()
-                        }
-                    } else if (clean.startsWith("open") || clean.startsWith("launch")) {
-                        params["target"] = clean.removePrefix("open").removePrefix("launch").trim()
-                    }
-                }
-            }
-        }
-
-        return if (bestMatch != null && highestScore >= 0.60f) {
-            ParsedCommand(bestMatch, highestScore, params)
-        } else {
-            null
+    private fun score(words: List<String>, command: LauncherCommand): Float = command.keywords.maxOf { phrase ->
+        val wanted = words(phrase)
+        when {
+            words == wanted -> 1f
+            // "open" only means "open an app" when it starts the sentence.
+            command.id == "open_app" -> if (words.first() == phrase) 0.95f else partial(words, wanted)
+            words.containsAll(wanted) -> COMPLETE + 0.3f * wanted.size / words.size
+            else -> partial(words, wanted)
         }
     }
 
-    private fun calculateKeywordSimilarity(input: String, keyword: String): Float {
-        if (input == keyword) return 1.0f
-        if (input.startsWith(keyword) || keyword.startsWith(input)) return 0.85f
-        if (input.contains(keyword)) return 0.75f
+    /** Score for text still being typed: every word must begin some keyword. */
+    private fun partial(words: List<String>, wanted: List<String>): Float =
+        if (words.all { typed -> wanted.any { it.startsWith(typed) } }) 0.3f + 0.2f * words.sumOf { it.length } / wanted.sumOf { it.length }
+        else 0f
 
-        val inputWords = input.split(" ")
-        val kwWords = keyword.split(" ")
-        val overlap = inputWords.intersect(kwWords.toSet()).size
-        return if (overlap > 0) 0.65f + (overlap.toFloat() / kwWords.size) * 0.2f else 0f
+    private fun words(text: String): List<String> =
+        text.lowercase().replace("wi-fi", "wifi").split(Regex("[^\\p{L}\\p{M}\\p{N}]+")).filter { it.isNotEmpty() }
+
+    private companion object {
+        const val COMPLETE = 0.6f
     }
 }
