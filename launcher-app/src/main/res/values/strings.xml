@@ -1,9 +1,5 @@
 <resources>
     <string name="app_name">NextGen OS</string>
-    <string name="launcher_tagline">Your device. Your interface. Your control.</string>
-    <string name="search_hint">Search apps, contacts, files, commands…</string>
-    <string name="dock_accessibility">Application Dock</string>
-    <string name="workspace_accessibility">Workspace Page</string>
-    <string name="app_drawer_accessibility">Application Drawer</string>
-    <string name="command_palette_accessibility">Command Palette</string>
+    <string name="device_admin_description">Used only to lock the screen when you run the Lock action.</string>
+    <string name="notification_dots_label">Launcher notification dots</string>
 </resources>

@@ -5,15 +5,13 @@ plugins {
 
 android {
     namespace = "org.nextgen.launcher.core"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 26
     }
 
-    buildFeatures {
-        androidResources = false
-    }
+    androidResources.enable = false
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -32,4 +30,5 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
+    testImplementation("junit:junit:4.13.2")
 }

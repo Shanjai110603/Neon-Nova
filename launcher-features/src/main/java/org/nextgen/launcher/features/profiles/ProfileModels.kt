@@ -1,55 +1,42 @@
 package org.nextgen.launcher.features.profiles
 
+import androidx.annotation.DrawableRes
 import org.nextgen.launcher.core.model.AppCategory
-
-enum class ProfileTriggerType {
-    MANUAL,
-    TIME_RANGE,
-    WIFI_SSID,
-    BLUETOOTH_DEVICE,
-    CHARGING
-}
-
-data class ProfileTrigger(
-    val type: ProfileTriggerType,
-    val value: String
-)
+import org.nextgen.launcher.features.R
 
 data class ContextualProfile(
     val id: String,
     val name: String,
     val description: String,
-    val iconEmoji: String,
+    @DrawableRes val icon: Int,
     val themePresetId: String = "amoled_stealth",
-    val hiddenCategories: Set<AppCategory> = emptySet(),
-    val isWorkMode: Boolean = false,
-    val triggers: List<ProfileTrigger> = emptyList()
+    /** Left out of the app drawer and search while the profile is active. */
+    val hiddenCategories: Set<AppCategory> = emptySet()
 )
 
 object DefaultProfiles {
     val PERSONAL = ContextualProfile(
         id = "personal",
         name = "Personal",
-        description = "Standard personal environment with complete app access",
-        iconEmoji = "🏠",
+        description = "All apps, with the theme you choose in Appearance",
+        icon = R.drawable.glyph_home,
         themePresetId = "amoled_stealth"
     )
 
     val WORK = ContextualProfile(
         id = "work",
         name = "Work",
-        description = "Focused productivity mode with social & games hidden",
-        iconEmoji = "💼",
+        description = "Hides social apps and games",
+        icon = R.drawable.glyph_briefcase,
         themePresetId = "nordic_light",
-        hiddenCategories = setOf(AppCategory.GAMES, AppCategory.SOCIAL, AppCategory.ENTERTAINMENT),
-        isWorkMode = true
+        hiddenCategories = setOf(AppCategory.GAMES, AppCategory.SOCIAL, AppCategory.ENTERTAINMENT)
     )
 
     val STUDY = ContextualProfile(
         id = "study",
         name = "Study & Focus",
-        description = "Distraction-free environment with news & social filtered",
-        iconEmoji = "📚",
+        description = "Hides social apps, games and news",
+        icon = R.drawable.glyph_book,
         themePresetId = "minimal_monochrome",
         hiddenCategories = setOf(AppCategory.SOCIAL, AppCategory.ENTERTAINMENT, AppCategory.GAMES, AppCategory.NEWS)
     )
@@ -57,8 +44,8 @@ object DefaultProfiles {
     val GAMING = ContextualProfile(
         id = "gaming",
         name = "Gaming",
-        description = "High-performance gaming launcher surface",
-        iconEmoji = "🎮",
+        description = "Neon theme; hides productivity and finance apps",
+        icon = R.drawable.glyph_gamepad,
         themePresetId = "neon_cyber",
         hiddenCategories = setOf(AppCategory.PRODUCTIVITY, AppCategory.FINANCE)
     )
@@ -66,40 +53,40 @@ object DefaultProfiles {
     val DRIVING = ContextualProfile(
         id = "driving",
         name = "Driving",
-        description = "Large touch targets and navigation / media priority",
-        iconEmoji = "🚗",
+        description = "High-contrast theme for quick glances",
+        icon = R.drawable.glyph_car,
         themePresetId = "high_contrast"
     )
 
     val TRAVEL = ContextualProfile(
         id = "travel",
         name = "Travel",
-        description = "Offline utilities, maps, and travel tickets priority",
-        iconEmoji = "✈️",
+        description = "Light theme with all apps",
+        icon = R.drawable.glyph_plane,
         themePresetId = "nordic_light"
     )
 
     val SLEEP = ContextualProfile(
         id = "sleep",
         name = "Sleep & Wind Down",
-        description = "Zero notifications, monochrome display, relaxed tone",
-        iconEmoji = "🌙",
+        description = "Monochrome theme for winding down",
+        icon = R.drawable.glyph_moon,
         themePresetId = "minimal_monochrome"
     )
 
     val PRIVATE = ContextualProfile(
         id = "private",
         name = "Private Space",
-        description = "Biometrically protected environment",
-        iconEmoji = "🔒",
+        description = "Shows your hidden apps in the drawer after you unlock it",
+        icon = R.drawable.glyph_lock,
         themePresetId = "amoled_stealth"
     )
 
     val GUEST = ContextualProfile(
         id = "guest",
         name = "Guest",
-        description = "Restricted public mode with banking, personal notes hidden",
-        iconEmoji = "👤",
+        description = "Hides finance, messaging and social apps",
+        icon = R.drawable.glyph_person,
         themePresetId = "nordic_light",
         hiddenCategories = setOf(AppCategory.FINANCE, AppCategory.COMMUNICATION, AppCategory.SOCIAL)
     )
@@ -107,8 +94,8 @@ object DefaultProfiles {
     val DEVELOPER = ContextualProfile(
         id = "developer",
         name = "Developer",
-        description = "ADB tools, system metrics, terminal shortcuts",
-        iconEmoji = "🛠️",
+        description = "Neon theme with all apps",
+        icon = R.drawable.glyph_code,
         themePresetId = "neon_cyber"
     )
 

@@ -1,250 +1,212 @@
 package org.nextgen.launcher.ui
 
 import android.content.Context
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.util.AttributeSet
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import kotlin.math.abs
 import org.nextgen.launcher.core.model.AppCategory
 import org.nextgen.launcher.core.model.AppInfo
 import org.nextgen.launcher.features.appdrawer.DrawerController
+import org.nextgen.launcher.features.appdrawer.DrawerSort
 import org.nextgen.launcher.features.appdrawer.DrawerViewMode
 import org.nextgen.launcher.features.icons.IconEngine
-import org.nextgen.launcher.features.themes.IconShape
+import org.nextgen.launcher.features.settings.LauncherUiState
 
 /**
- * Advanced Application Drawer featuring category tabs, grid/list view toggle,
- * and high-speed alphabetical scrub index.
+ * All apps, as a grid or a list, with category tabs, filtering and an A–Z strip.
  */
-class AppDrawerView @JvmOverloads constructor(
+class AppDrawerView(
     context: Context,
-    attrs: AttributeSet? = null,
-    defStyleAttr: Int = 0
-) : LinearLayout(context, attrs, defStyleAttr) {
+    private val icons: IconEngine,
+    private val onAppClick: (AppInfo) -> Unit,
+    private val onAppLongClick: (AppInfo, View) -> Unit
+) : OverlayView(context) {
 
-    private val tabsContainer: LinearLayout
-    private val appsRecyclerView: RecyclerView
-    private val alphabetScroller: LinearLayout
-    private val appsAdapter = DrawerAppsAdapter()
+    val searchField = context.pillField("Search apps")
+    private val tabs = LinearLayout(context)
+    private val tabScroller = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(tabs)
+    }
+    private val adapter = AppsAdapter()
+    private val grid = GridLayoutManager(context, 4)
+    private val list = RecyclerView(context).apply {
+        layoutManager = grid
+        adapter = this@AppDrawerView.adapter
+        itemAnimator = null
+        clipToPadding = false
+    }
+    private val alphabet = AlphabetStripView(context, ::showLetter)
+    private val emptyText = context.text(15f).apply {
+        gravity = Gravity.CENTER
+        text = "No apps found"
+    }
 
-    var drawerController: DrawerController? = null
-    var iconEngine: IconEngine? = null
-    var onAppClick: ((AppInfo) -> Unit)? = null
-    var onAppLongClick: ((AppInfo, View) -> Unit)? = null
+    private var allApps: List<AppInfo> = emptyList()
+    private var category = AppCategory.ALL
+    /** Set by choosing a letter, which only makes sense in name order. */
+    private var isByLetter = false
+    private var downY = 0f
+    private var downX = 0f
+
+    val shownApps: List<AppInfo> get() = adapter.apps
 
     init {
-        orientation = VERTICAL
-        val bgDrawable = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            setColor(Color.parseColor("#F50D0F14"))
+        val header = LinearLayout(context).apply {
+            setPadding(dp(16), dp(12), dp(16), dp(4))
+            addView(searchField)
         }
-        background = bgDrawable
-
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        setPadding(pad, (44 * resources.displayMetrics.density).toInt(), pad, (16 * resources.displayMetrics.density).toInt())
-
-        // Header with Title & Mode Toggle
-        val headerRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = (12 * resources.displayMetrics.density).toInt()
-            }
-            layoutParams = lp
+        content.addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        tabs.setPadding(dp(12), 0, dp(12), 0)
+        content.addView(tabScroller, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val body = FrameLayout(context).apply {
+            addView(list, LayoutParams(MATCH_PARENT, MATCH_PARENT).apply { rightMargin = dp(20) })
+            addView(alphabet, LayoutParams(dp(28), MATCH_PARENT, Gravity.END))
+            addView(emptyText, LayoutParams(MATCH_PARENT, dp(160)))
         }
-
-        val title = TextView(context).apply {
-            text = "Applications"
-            textSize = 22f
-            setTextColor(Color.WHITE)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
-        }
-        headerRow.addView(title)
-
-        val modeToggle = TextView(context).apply {
-            text = "Mode: Grid"
-            textSize = 13f
-            setTextColor(Color.parseColor("#4D88FF"))
-            isClickable = true
-            setOnClickListener {
-                val current = drawerController?.viewMode?.value ?: DrawerViewMode.GRID
-                val next = if (current == DrawerViewMode.GRID) DrawerViewMode.LIST else DrawerViewMode.GRID
-                drawerController?.setViewMode(next)
-                text = "Mode: ${next.name}"
-                updateLayoutManager(next)
-            }
-        }
-        headerRow.addView(modeToggle)
-        addView(headerRow)
-
-        // Category Tabs Row
-        val tabsScrollView = HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = (12 * resources.displayMetrics.density).toInt()
-            }
-        }
-        tabsContainer = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-        }
-        tabsScrollView.addView(tabsContainer)
-        addView(tabsScrollView)
-
-        // Main Body: Apps RecyclerView + Alphabet Scrub Column
-        val bodyRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-        }
-
-        appsRecyclerView = RecyclerView(context).apply {
-            layoutManager = GridLayoutManager(context, 4)
-            adapter = appsAdapter
-            layoutParams = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
-        }
-        bodyRow.addView(appsRecyclerView)
-
-        alphabetScroller = LinearLayout(context).apply {
-            orientation = VERTICAL
-            gravity = Gravity.CENTER
-            layoutParams = LayoutParams((24 * resources.displayMetrics.density).toInt(), LayoutParams.MATCH_PARENT)
-        }
-        bodyRow.addView(alphabetScroller)
-        addView(bodyRow)
-
-        setupCategoryTabs()
-        setupAlphabetScroller()
-
-        appsAdapter.onAppClick = { onAppClick?.invoke(it) }
-        appsAdapter.onAppLongClick = { app, v -> onAppLongClick?.invoke(app, v) }
+        content.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        searchField.onTextChanged { refresh(scrollToTop = true) }
     }
 
-    fun setup(controller: DrawerController, engine: IconEngine) {
-        this.drawerController = controller
-        this.iconEngine = engine
-        appsAdapter.iconEngine = engine
-        refreshAppsList()
-    }
-
-    private fun updateLayoutManager(mode: DrawerViewMode) {
-        if (mode == DrawerViewMode.GRID) {
-            appsRecyclerView.layoutManager = GridLayoutManager(context, 4)
-        } else {
-            appsRecyclerView.layoutManager = LinearLayoutManager(context)
+    fun showLetter(letter: Char) {
+        if (!isByLetter) {
+            isByLetter = true
+            refresh()
         }
-        appsAdapter.setViewMode(mode)
+        DrawerController.alphabetIndex(adapter.apps)[letter]?.let { grid.scrollToPositionWithOffset(it, 0) }
     }
 
-    private fun setupCategoryTabs() {
-        val categories = listOf(
-            AppCategory.ALL,
-            AppCategory.COMMUNICATION,
-            AppCategory.PRODUCTIVITY,
-            AppCategory.MEDIA,
-            AppCategory.GAMES,
-            AppCategory.TOOLS
-        )
-
-        for (cat in categories) {
-            val tab = TextView(context).apply {
-                text = cat.displayName
-                textSize = 13f
-                setTextColor(Color.parseColor("#9DA3AE"))
-                val padH = (14 * resources.displayMetrics.density).toInt()
-                val padV = (6 * resources.displayMetrics.density).toInt()
-                setPadding(padH, padV, padH, padV)
-                val bg = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 16 * resources.displayMetrics.density
-                    setColor(Color.parseColor("#1C1E26"))
-                }
-                background = bg
-                val lp = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = (8 * resources.displayMetrics.density).toInt()
-                }
-                layoutParams = lp
-                setOnClickListener {
-                    drawerController?.setSelectedCategory(cat)
-                    refreshAppsList()
-                }
-            }
-            tabsContainer.addView(tab)
-        }
+    fun submitApps(apps: List<AppInfo>) {
+        allApps = apps
+        if (category !in DrawerController.categoriesIn(apps)) category = AppCategory.ALL
+        buildTabs()
+        refresh()
     }
 
-    private fun setupAlphabetScroller() {
-        val letters = ('A'..'Z').toList()
-        for (char in letters) {
-            val tv = TextView(context).apply {
-                text = char.toString()
-                textSize = 9f
-                setTextColor(Color.parseColor("#646B7B"))
+    override fun applyState(state: LauncherUiState) {
+        super.applyState(state)
+        searchField.applyTheme(state.theme)
+        emptyText.setTextColor(state.theme.textSecondary)
+        alphabet.setTextColor(state.theme.textSecondary)
+        adapter.isList = state.settings.drawerViewMode == DrawerViewMode.LIST.name
+        grid.spanCount = if (adapter.isList) 1 else if (state.isLandscape) state.settings.drawerColumns * 2 else state.settings.drawerColumns
+        // View sizes depend on the mode, so recycled views from the other one cannot be reused.
+        list.recycledViewPool.clear()
+        buildTabs()
+        refresh()
+    }
+
+    private fun buildTabs() {
+        val theme = ui.theme
+        tabs.removeAllViews()
+        for (tab in DrawerController.categoriesIn(allApps)) {
+            val selected = tab == category
+            tabs.addView(context.text(14f, bold = selected).apply {
+                text = tab.displayName
                 gravity = Gravity.CENTER
+                minHeight = dp(48)
+                setPadding(dp(16), 0, dp(16), 0)
+                setTextColor(if (selected) theme.primary else theme.textSecondary)
+                background = ripple(theme, radiusPx = dp(24))
+                isSelected = selected
                 setOnClickListener {
-                    val map = drawerController?.getAlphabeticalIndexMap()
-                    val targetPos = map?.get(char)
-                    if (targetPos != null) {
-                        appsRecyclerView.scrollToPosition(targetPos)
-                    }
+                    category = tab
+                    buildTabs()
+                    refresh(scrollToTop = true)
                 }
+            })
+        }
+    }
+
+    private fun refresh(scrollToTop: Boolean = false) {
+        val sort = if (isByLetter) DrawerSort.NAME else DrawerSort.of(ui.settings.drawerSort)
+        adapter.submit(DrawerController.sort(DrawerController.filter(allApps, category, searchField.text.toString()), sort))
+        emptyText.visibility = if (adapter.apps.isEmpty()) VISIBLE else GONE
+        alphabet.letters = DrawerController.alphabetIndex(adapter.apps).keys.sorted()
+        if (scrollToTop) list.scrollToPosition(0)
+    }
+
+    override fun onClosed() {
+        searchField.text.clear()
+        searchField.clearFocus()
+        category = AppCategory.ALL
+        isByLetter = false
+        buildTabs()
+        refresh(scrollToTop = true)
+    }
+
+    override fun onBack() = if (searchField.text.isNotEmpty()) searchField.text.clear() else close()
+
+    /** Pulling down while already at the top closes the drawer. */
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            downX = ev.x
+            downY = ev.y
+        } else if (ev.actionMasked == MotionEvent.ACTION_MOVE && !list.canScrollVertically(-1)) {
+            val dy = ev.y - downY
+            val onStrip = downX > width - paddingRight - alphabet.width
+            if (!onStrip && dy > 4 * ViewConfiguration.get(context).scaledTouchSlop && dy > 2 * abs(ev.x - downX)) {
+                close()
+                return true
             }
-            alphabetScroller.addView(tv)
         }
+        return false
     }
 
-    fun refreshAppsList() {
-        val controller = drawerController ?: return
-        val visibleApps = controller.getVisibleApps()
-        appsAdapter.setApps(visibleApps)
-    }
+    private inner class AppsAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        var apps: List<AppInfo> = emptyList()
+            private set
+        var isList = false
 
-    private class DrawerAppsAdapter : RecyclerView.Adapter<DrawerAppsAdapter.ViewHolder>() {
-        private val items = mutableListOf<AppInfo>()
-        var iconEngine: IconEngine? = null
-        var onAppClick: ((AppInfo) -> Unit)? = null
-        var onAppLongClick: ((AppInfo, View) -> Unit)? = null
-        private var isGrid = true
-
-        fun setApps(newItems: List<AppInfo>) {
-            items.clear()
-            items.addAll(newItems)
+        @Suppress("NotifyDataSetChanged")
+        fun submit(newApps: List<AppInfo>) {
+            apps = newApps
             notifyDataSetChanged()
         }
 
-        fun setViewMode(mode: DrawerViewMode) {
-            isGrid = mode == DrawerViewMode.GRID
-            notifyDataSetChanged()
+        override fun getItemCount() = apps.size
+        override fun getItemViewType(position: Int) = if (isList) 1 else 0
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            val view = if (viewType == 1) RowView(parent.context) else AppIconView(parent.context).apply {
+                setPadding(0, dp(10), 0, dp(10))
+                layoutParams = RecyclerView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+            }
+            return object : RecyclerView.ViewHolder(view) {}
         }
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val iconView = AppIconView(parent.context)
-            return ViewHolder(iconView)
-        }
-
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            val app = items[position]
-            val engine = iconEngine ?: return
-            val iconView = holder.itemView as AppIconView
-            iconView.bind(app, engine, IconShape.ROUNDED_SQUARE, showLabel = true)
-
-            iconView.setOnClickListener { onAppClick?.invoke(app) }
-            iconView.setOnLongClickListener {
-                onAppLongClick?.invoke(app, it)
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            val app = apps[position]
+            val visual = when (val view = holder.itemView) {
+                is RowView -> {
+                    view.bind(ui.theme, app.displayLabel, trailingText = if (app.isHidden) "Hidden" else if (ui.hasDot(app.packageName, app.userSerial)) "●" else "")
+                    view.icon.visibility = VISIBLE
+                    view.icon.scaleType = ImageView.ScaleType.FIT_CENTER
+                    icons.loadInto(view.icon, app, ui.iconStyle, dp(40))
+                    view.icon
+                }
+                is AppIconView -> {
+                    view.bindApp(app, icons, ui, showLabel = true, onWallpaper = false)
+                    view.dragVisual
+                }
+                else -> view
+            }
+            holder.itemView.setOnClickListener { onAppClick(app) }
+            holder.itemView.setOnLongClickListener {
+                onAppLongClick(app, visual)
                 true
             }
         }
-
-        override fun getItemCount(): Int = items.size
-
-        class ViewHolder(view: View) : RecyclerView.ViewHolder(view)
     }
 }

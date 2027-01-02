@@ -1,5 +1,6 @@
 package org.nextgen.launcher.features.workspace
 
+import kotlin.math.floor
 import org.nextgen.launcher.core.model.ItemPosition
 import org.nextgen.launcher.core.model.WorkspaceItem
 
@@ -23,15 +24,15 @@ class DragAndDropCoordinator(
     private val marginVerticalPx: Float
 ) {
     /**
-     * Maps raw screen pixel coordinate to grid cell coordinate (cellX, cellY).
+     * Maps the dragged item's centre to its top-left grid cell, keeping the whole span on the page.
      */
-    fun pointToCell(x: Float, y: Float): Pair<Int, Int> {
-        val relX = x - marginHorizontalPx
-        val relY = y - marginVerticalPx
-
-        val cellX = (relX / cellWidthPx).toInt().coerceIn(0, columns - 1)
-        val cellY = (relY / cellHeightPx).toInt().coerceIn(0, rows - 1)
-        return Pair(cellX, cellY)
+    fun pointToCell(x: Float, y: Float, spanX: Int = 1, spanY: Int = 1): Pair<Int, Int> {
+        val left = (x - marginHorizontalPx) / cellWidthPx - (spanX - 1) / 2f
+        val top = (y - marginVerticalPx) / cellHeightPx - (spanY - 1) / 2f
+        return Pair(
+            floor(left).toInt().coerceIn(0, (columns - spanX).coerceAtLeast(0)),
+            floor(top).toInt().coerceIn(0, (rows - spanY).coerceAtLeast(0))
+        )
     }
 
     /**
@@ -69,6 +70,33 @@ class DragAndDropCoordinator(
             }
 
             else -> DragAction.Invalid
+        }
+    }
+
+    companion object {
+        /**
+         * Resolves a drop on the dock. [slot] is the fractional slot under the pointer: dropping near the
+         * middle of an icon groups the two, anywhere else inserts between neighbours while there is room.
+         */
+        fun resolveDockDrop(
+            draggedItem: WorkspaceItem,
+            slot: Float,
+            dock: List<WorkspaceItem>,
+            capacity: Int
+        ): DragAction {
+            if (draggedItem is WorkspaceItem.Widget) return DragAction.Invalid
+            val others = dock.filter { it.id != draggedItem.id }
+            val hovered = dock.getOrNull(floor(slot).toInt())
+            val nearCentre = slot - floor(slot) in 0.25f..0.75f
+            val isFull = others.size >= capacity
+
+            if (hovered != null && hovered.id != draggedItem.id && draggedItem is WorkspaceItem.AppIcon && (nearCentre || isFull)) {
+                if (hovered is WorkspaceItem.Folder) return DragAction.AddToFolder(hovered)
+                if (hovered is WorkspaceItem.AppIcon) return DragAction.CreateFolder(hovered)
+            }
+            if (isFull) return DragAction.Invalid
+            val before = dock.withIndex().count { (i, item) -> item.id != draggedItem.id && i + 0.5f < slot }
+            return DragAction.Move(ItemPosition(DOCK_PAGE, before, 0))
         }
     }
 }

@@ -1,5 +1,6 @@
 package org.nextgen.launcher.features.search
 
+import kotlin.math.abs
 import kotlin.math.min
 
 /**
@@ -37,34 +38,33 @@ object FuzzyMatcher {
         // 5. Substring containment
         if (t.contains(q)) return 50.0f + (q.length.toFloat() / t.length) * 10f
 
-        // 6. Typo tolerance: Levenshtein distance for close strings
-        if (q.length >= 3) {
-            val dist = levenshteinDistance(t.take(q.length + 2), q)
-            if (dist <= 1) return 40.0f
-            if (q.length >= 5 && dist <= 2) return 30.0f
+        // 6. Typo tolerance: compare with the whole label, each word, and each word's beginning
+        if (q.length >= 4) {
+            val limit = if (q.length >= 7) 2 else 1
+            val distance = (words + t).filter { it.isNotEmpty() }
+                .flatMap { listOf(it, it.take(q.length)) }.distinct()
+                .filter { abs(it.length - q.length) <= limit }
+                .minOfOrNull { editDistance(it, q) }
+            if (distance != null && distance <= limit) return 50f - distance * 10f
         }
 
         return 0f
     }
 
-    private fun levenshteinDistance(s1: String, s2: String): Int {
-        val dp = Array(s1.length + 1) { IntArray(s2.length + 1) }
-
-        for (i in 0..s1.length) dp[i][0] = i
-        for (j in 0..s2.length) dp[0][j] = j
-
-        for (i in 1..s1.length) {
-            for (j in 1..s2.length) {
-                val cost = if (s1[i - 1] == s2[j - 1]) 0 else 1
-                dp[i][j] = min(
-                    dp[i - 1][j] + 1, // deletion
-                    min(
-                        dp[i][j - 1] + 1, // insertion
-                        dp[i - 1][j - 1] + cost // substitution
-                    )
-                )
+    /** Levenshtein distance that also counts swapping two neighbouring letters as one edit. */
+    private fun editDistance(a: String, b: String): Int {
+        val dp = Array(a.length + 1) { IntArray(b.length + 1) }
+        for (i in 0..a.length) dp[i][0] = i
+        for (j in 0..b.length) dp[0][j] = j
+        for (i in 1..a.length) {
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                dp[i][j] = min(min(dp[i - 1][j], dp[i][j - 1]) + 1, dp[i - 1][j - 1] + cost)
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    dp[i][j] = min(dp[i][j], dp[i - 2][j - 2] + 1)
+                }
             }
         }
-        return dp[s1.length][s2.length]
+        return dp[a.length][b.length]
     }
 }

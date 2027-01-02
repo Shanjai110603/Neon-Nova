@@ -1,113 +1,96 @@
 package org.nextgen.launcher.features.icons
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Resources
 import android.graphics.drawable.Drawable
+import android.util.Log
+import android.util.Xml
 import androidx.core.content.res.ResourcesCompat
+import java.io.IOException
 import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserException
 
-/**
- * Universal icon pack loader supporting Nova / Apex / ADW standard appfilter.xml format.
- */
+/** Finds installed icon packs that use the common `appfilter.xml` format. */
 class IconPackLoader(private val context: Context) {
 
-    private val packageManager: PackageManager = context.packageManager
+    data class IconPackInfo(val packageName: String, val label: String)
 
-    data class IconPackInfo(
-        val packageName: String,
-        val label: String,
-        val icon: Drawable?
-    )
+    fun installedPacks(): List<IconPackInfo> = THEME_ACTIONS
+        .flatMap { context.packageManager.queryIntentActivities(Intent(it), 0) }
+        .distinctBy { it.activityInfo.packageName }
+        .map { IconPackInfo(it.activityInfo.packageName, it.activityInfo.applicationInfo.loadLabel(context.packageManager).toString()) }
+        .sortedBy { it.label.lowercase() }
 
-    /**
-     * Discovers all installed icon packs supporting standard launcher theme intents.
-     */
-    fun getInstalledIconPacks(): List<IconPackInfo> {
-        val iconPacks = mutableListOf<IconPackInfo>()
-        val actions = listOf(
-            "org.adw.launcher.THEMES",
-            "com.novalauncher.THEME",
-            "com.gau.go.launcherex.theme"
-        )
-
-        val foundPackages = mutableSetOf<String>()
-        for (action in actions) {
-            val intent = android.content.Intent(action)
-            val resolveInfos = packageManager.queryIntentActivities(intent, 0)
-            for (ri in resolveInfos) {
-                val pkg = ri.activityInfo.packageName
-                if (foundPackages.add(pkg)) {
-                    val label = ri.loadLabel(packageManager)?.toString() ?: pkg
-                    val icon = ri.loadIcon(packageManager)
-                    iconPacks.add(IconPackInfo(pkg, label, icon))
-                }
-            }
-        }
-        return iconPacks
+    /** Returns null when the pack is not installed any more. */
+    fun open(packageName: String): IconPack? = try {
+        IconPack(packageName, context.packageManager.getResourcesForApplication(packageName))
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
     }
 
-    /**
-     * Parses the icon pack's appfilter.xml and builds a ComponentName -> drawable resource name mapping.
-     */
-    fun loadIconPackMapping(packPackage: String): Map<String, String> {
-        val mapping = mutableMapOf<String, String>()
-        try {
-            val packRes = packageManager.getResourcesForApplication(packPackage)
-            val appFilterResId = packRes.getIdentifier("appfilter", "xml", packPackage)
-            if (appFilterResId == 0) return mapping
+    private companion object {
+        val THEME_ACTIONS = listOf("org.adw.launcher.THEMES", "com.novalauncher.THEME", "com.gau.go.launcherex.theme")
+    }
+}
 
-            val parser = packRes.getXml(appFilterResId)
-            var eventType = parser.eventType
+/** One installed pack. Its index is read on first use, which can be slow, so use it off the main thread. */
+class IconPack(val packageName: String, private val resources: android.content.res.Resources) {
 
-            while (eventType != XmlPullParser.END_DOCUMENT) {
-                if (eventType == XmlPullParser.START_TAG && parser.name == "item") {
+    private val drawables: Map<String, String> by lazy(::readIndex)
+
+    fun iconFor(packageName: String, activityName: String): Drawable? {
+        val name = drawables["$packageName/$activityName"] ?: return null
+        return try {
+            @Suppress("DiscouragedApi") // packs are only addressable by name
+            val id = resources.getIdentifier(name, "drawable", this.packageName)
+            if (id == 0) null else ResourcesCompat.getDrawable(resources, id, null)
+        } catch (_: RuntimeException) {
+            null // broken drawable in a third-party app
+        }
+    }
+
+    private fun readIndex(): Map<String, String> = try {
+        @Suppress("DiscouragedApi")
+        val id = resources.getIdentifier("appfilter", "xml", packageName)
+        if (id != 0) {
+            resources.getXml(id).use(::parseIndex)
+        } else {
+            resources.assets.open("appfilter.xml").use { stream ->
+                parseIndex(Xml.newPullParser().apply { setInput(stream, null) })
+            }
+        }
+    } catch (e: XmlPullParserException) {
+        unreadable(e)
+    } catch (e: IOException) {
+        unreadable(e)
+    }
+
+    private fun unreadable(e: Exception): Map<String, String> {
+        Log.w("IconPack", "Could not read the index of $packageName", e)
+        return emptyMap()
+    }
+
+    companion object {
+        /** Maps "package/activity" to a drawable name. */
+        fun parseIndex(parser: XmlPullParser): Map<String, String> {
+            val map = mutableMapOf<String, String>()
+            while (parser.eventType != XmlPullParser.END_DOCUMENT) {
+                if (parser.eventType == XmlPullParser.START_TAG && parser.name == "item") {
                     val component = parser.getAttributeValue(null, "component")
-                    val drawable = parser.getAttributeValue(null, "drawable")
-                    if (!component.isNullOrBlank() && !drawable.isNullOrBlank()) {
-                        // component format: "ComponentInfo{com.example/com.example.MainActivity}"
-                        val cleanComponent = extractComponentKey(component)
-                        if (cleanComponent.isNotBlank()) {
-                            mapping[cleanComponent] = drawable
-                        }
-                    }
+                        ?.substringAfter('{', "")?.substringBefore('}')?.trim().orEmpty()
+                    val drawable = parser.getAttributeValue(null, "drawable").orEmpty()
+                    if ('/' in component && drawable.isNotEmpty()) map.putIfAbsent(fullName(component), drawable)
                 }
-                eventType = parser.next()
+                parser.next()
             }
-        } catch (_: Exception) {
-            // Graceful fallback if icon pack structure is malformed
+            return map
         }
-        return mapping
-    }
 
-    /**
-     * Loads a specific drawable from an icon pack.
-     */
-    fun loadDrawableFromPack(packPackage: String, drawableName: String): Drawable? {
-        return try {
-            val packRes = packageManager.getResourcesForApplication(packPackage)
-            val resId = packRes.getIdentifier(drawableName, "drawable", packPackage)
-            if (resId != 0) {
-                ResourcesCompat.getDrawable(packRes, resId, null)
-            } else {
-                null
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun extractComponentKey(rawComponent: String): String {
-        return try {
-            val start = rawComponent.indexOf('{')
-            val end = rawComponent.indexOf('}')
-            if (start != -1 && end != -1) {
-                rawComponent.substring(start + 1, end).trim()
-            } else {
-                rawComponent.trim()
-            }
-        } catch (_: Exception) {
-            rawComponent
+        /** Packs may shorten "com.a/com.a.Main" to "com.a/.Main". */
+        private fun fullName(component: String): String {
+            val (pkg, activity) = component.split('/', limit = 2)
+            return if (activity.startsWith(".")) "$pkg/$pkg$activity" else component
         }
     }
 }

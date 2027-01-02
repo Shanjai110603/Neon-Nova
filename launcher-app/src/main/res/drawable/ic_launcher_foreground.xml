@@ -1,16 +1,22 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Stylized NextGen OS Geometric Emblem -->
+    <path android:pathData="M54,24C56,44 64,52 84,54C64,56 56,64 54,84C52,64 44,56 24,54C44,52 52,44 54,24Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="30" android:startY="30"
+                android:endX="78" android:endY="78">
+                <item android:offset="0" android:color="#FF22E1FF" />
+                <item android:offset="0.5" android:color="#FF7C6CFF" />
+                <item android:offset="1" android:color="#FFFF4FA3" />
+            </gradient>
+        </aapt:attr>
+    </path>
     <path
-        android:fillColor="#4D88FF"
-        android:pathData="M54,24 L82,40 L82,72 L54,88 L26,72 L26,40 Z" />
-    <path
-        android:fillColor="#00E5FF"
-        android:pathData="M54,34 L74,45 L74,67 L54,78 L34,67 L34,45 Z" />
-    <path
-        android:fillColor="#1A1C24"
-        android:pathData="M54,44 L66,51 L66,61 L54,68 L42,61 L42,51 Z" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M75,27C75.6,31.4 77.6,33.4 82,34C77.6,34.6 75.6,36.6 75,41C74.4,36.6 72.4,34.6 68,34C72.4,33.4 74.4,31.4 75,27Z" />
 </vector>

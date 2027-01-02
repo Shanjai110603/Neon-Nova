@@ -25,18 +25,19 @@ class FolderManager {
 
             val iconItems = categoryApps.map { app ->
                 WorkspaceItem.AppIcon(
-                    id = "folder_item_${app.id}",
+                    id = java.util.UUID.randomUUID().toString(),
                     position = ItemPosition(0, 0, 0),
                     packageName = app.packageName,
                     activityName = app.activityName,
                     label = app.displayLabel,
-                    isWorkProfile = app.isWorkProfile
+                    isWorkProfile = app.isWorkProfile,
+                    userSerial = app.userSerial
                 )
             }
 
             folders.add(
                 WorkspaceItem.Folder(
-                    id = "smart_folder_${category.name.lowercase()}",
+                    id = "folder_${java.util.UUID.randomUUID()}",
                     position = ItemPosition(0, index % 4, index / 4),
                     title = category.displayName,
                     items = iconItems,
@@ -57,7 +58,7 @@ class FolderManager {
         title: String = "Folder"
     ): WorkspaceItem.Folder {
         return WorkspaceItem.Folder(
-            id = "folder_${System.currentTimeMillis()}",
+            id = "folder_${java.util.UUID.randomUUID()}",
             position = icon1.position,
             title = title,
             items = listOf(icon1, icon2),
@@ -70,17 +71,9 @@ class FolderManager {
      */
     fun addItemToFolder(folder: WorkspaceItem.Folder, item: WorkspaceItem.AppIcon): WorkspaceItem.Folder {
         val updated = folder.items.toMutableList()
-        if (!updated.any { it.packageName == item.packageName }) {
+        if (!updated.any { it.packageName == item.packageName && it.activityName == item.activityName && it.userSerial == item.userSerial }) {
             updated.add(item)
         }
-        return folder.copy(items = updated)
-    }
-
-    /**
-     * Removes an icon from a folder.
-     */
-    fun removeItemFromFolder(folder: WorkspaceItem.Folder, packageName: String): WorkspaceItem.Folder {
-        val updated = folder.items.filter { it.packageName != packageName }
         return folder.copy(items = updated)
     }
 }

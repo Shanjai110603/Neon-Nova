@@ -29,6 +29,13 @@ sealed class WorkspaceItem {
     abstract val id: String
     abstract val position: ItemPosition
 
+    fun at(position: ItemPosition): WorkspaceItem = when (this) {
+        is AppIcon -> copy(position = position)
+        is Folder -> copy(position = position)
+        is Widget -> copy(position = position)
+        is Shortcut -> copy(position = position)
+    }
+
     data class AppIcon(
         override val id: String,
         override val position: ItemPosition,
@@ -36,8 +43,17 @@ sealed class WorkspaceItem {
         val activityName: String,
         val label: String,
         val customLabel: String? = null,
-        val isWorkProfile: Boolean = false
-    ) : WorkspaceItem()
+        val isWorkProfile: Boolean = false,
+        val userSerial: Long = AppInfo.OWNER,
+        /** What swiping up on this icon does; see SwipeAction. Null for the normal home gesture. */
+        val swipeUp: String? = null
+    ) : WorkspaceItem() {
+        /** Finds the app this icon points to, tolerating a launcher activity renamed by an update. */
+        fun resolve(apps: List<AppInfo>): AppInfo? {
+            val candidates = apps.filter { it.packageName == packageName && it.userSerial == userSerial }
+            return candidates.firstOrNull { it.activityName == activityName } ?: candidates.singleOrNull()
+        }
+    }
 
     data class Folder(
         override val id: String,
@@ -64,6 +80,7 @@ sealed class WorkspaceItem {
         val packageName: String,
         val shortcutId: String,
         val label: String,
-        val intentUri: String
+        val intentUri: String = "",
+        val userSerial: Long = AppInfo.OWNER
     ) : WorkspaceItem()
 }

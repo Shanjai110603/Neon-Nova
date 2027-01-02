@@ -1,5 +1,7 @@
 # NextGen Android OS Launcher - Developer APIs & Extension Specification
 
+> **Status:** This is a design proposal. The launcher cannot load plugins yet, and the interfaces below may differ from the code.
+
 ## 1. Overview
 
 NextGen Launcher provides an extensible plugin and developer API layer enabling third-party developers, enterprise integrators, and system architects to extend the launcher's search engine, command registry, theme tokens, and contextual profiles.

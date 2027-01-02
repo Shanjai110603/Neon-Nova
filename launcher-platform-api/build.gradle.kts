@@ -5,15 +5,13 @@ plugins {
 
 android {
     namespace = "org.nextgen.launcher.platform"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 26
     }
 
-    buildFeatures {
-        androidResources = false
-    }
+    androidResources.enable = false
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

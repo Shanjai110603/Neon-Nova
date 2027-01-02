@@ -1,92 +1,49 @@
 package org.nextgen.launcher.features.automation
 
-import android.content.Context
-import org.nextgen.launcher.features.profiles.ProfileManager
-import org.nextgen.launcher.features.themes.ThemeEngine
-import org.nextgen.launcher.features.themes.ThemePresets
+import java.time.LocalDateTime
+import java.time.LocalTime
 
 /**
- * Automation evaluation engine matching active conditions and executing configured actions.
+ * Decides which rules an event triggers. It is fed by system events and has no Android dependencies.
  */
 class AutomationEngine(
-    private val context: Context,
-    private val profileManager: ProfileManager,
-    private val themeEngine: ThemeEngine
+    private val rules: () -> List<AutomationRule>,
+    private val run: (AutomationAction) -> Unit
 ) {
-    private val rules = mutableListOf<AutomationRule>()
+    private var lastTime: LocalDateTime? = null
+    private var lastBattery: Int? = null
 
-    init {
-        loadDefaultRules()
-    }
-
-    private fun loadDefaultRules() {
-        // Rule: At 22:00, activate Sleep profile
-        rules.add(
-            AutomationRule(
-                id = "auto_sleep",
-                name = "Night Wind Down",
-                isEnabled = true,
-                trigger = AutomationTrigger.TimeTrigger(hour = 22, minute = 0),
-                actions = listOf(
-                    AutomationAction.SwitchProfile("sleep"),
-                    AutomationAction.SetThemePreset("minimal_monochrome")
-                )
-            )
-        )
-
-        // Rule: When charging, activate AMOLED Stealth theme
-        rules.add(
-            AutomationRule(
-                id = "auto_charging_theme",
-                name = "Charging AMOLED Mode",
-                isEnabled = true,
-                trigger = AutomationTrigger.ChargingStateTrigger(isCharging = true),
-                actions = listOf(
-                    AutomationAction.SetThemePreset("amoled_stealth")
-                )
-            )
-        )
-    }
-
-    fun addRule(rule: AutomationRule) {
-        rules.add(rule)
-    }
-
-    fun getRules(): List<AutomationRule> = rules.toList()
-
-    fun evaluateChargingTrigger(isCharging: Boolean) {
-        for (rule in rules) {
-            if (!rule.isEnabled) continue
-            val trigger = rule.trigger as? AutomationTrigger.ChargingStateTrigger ?: continue
-            if (trigger.isCharging == isCharging) {
-                executeActions(rule.actions)
+    /**
+     * Runs rules whose time has come since the previous call. Clock events pause while the phone sleeps,
+     * so a rule may run late, on the next event. The first call only sets the starting point.
+     */
+    fun onTime(now: LocalDateTime) {
+        val since = lastTime
+        lastTime = now
+        if (since == null || now <= since) return
+        enabled<AutomationTrigger.Time>()
+            .mapNotNull { (rule, trigger) ->
+                val today = now.toLocalDate().atTime(LocalTime.of(trigger.hour, trigger.minute))
+                val latest = if (today > now) today.minusDays(1) else today
+                if (latest > since) latest to rule else null
             }
-        }
+            .sortedBy { it.first }
+            .forEach { run(it.second.action) }
     }
 
-    fun evaluateBatteryTrigger(level: Int) {
-        for (rule in rules) {
-            if (!rule.isEnabled) continue
-            val trigger = rule.trigger as? AutomationTrigger.BatteryLevelTrigger ?: continue
-            if ((trigger.isBelow && level <= trigger.thresholdPercent) ||
-                (!trigger.isBelow && level >= trigger.thresholdPercent)
-            ) {
-                executeActions(rule.actions)
-            }
-        }
+    fun onCharging(isCharging: Boolean) =
+        enabled<AutomationTrigger.Charging>().filter { it.second.isCharging == isCharging }.forEach { run(it.first.action) }
+
+    /** Runs once per drop, not on every battery update below the limit. */
+    fun onBattery(percent: Int) {
+        val before = lastBattery
+        lastBattery = percent
+        if (before == null) return
+        enabled<AutomationTrigger.BatteryBelow>()
+            .filter { before >= it.second.percent && percent < it.second.percent }
+            .forEach { run(it.first.action) }
     }
 
-    private fun executeActions(actions: List<AutomationAction>) {
-        for (action in actions) {
-            when (action) {
-                is AutomationAction.SwitchProfile -> profileManager.switchProfile(action.profileId)
-                is AutomationAction.SetThemePreset -> {
-                    val preset = ThemePresets.ALL_PRESETS.firstOrNull { it.id == action.presetId }
-                    if (preset != null) themeEngine.applyPreset(preset)
-                }
-                is AutomationAction.ToggleFlashlight -> Unit
-                is AutomationAction.LaunchApplication -> Unit
-            }
-        }
-    }
+    private inline fun <reified T : AutomationTrigger> enabled(): List<Pair<AutomationRule, T>> =
+        rules().filter { it.isEnabled }.mapNotNull { rule -> (rule.trigger as? T)?.let { rule to it } }
 }

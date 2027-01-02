@@ -1,13 +1,17 @@
 <resources>
-    <style name="Theme.NextGenLauncher" parent="Theme.AppCompat.NoActionBar">
+    <style name="Theme.NextGenLauncher.Base" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorAccent">#4D88FF</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowShowWallpaper">true</item>
-        <item name="android:windowTranslucentStatus">true</item>
-        <item name="android:windowTranslucentNavigation">true</item>
         <item name="android:statusBarColor">@color/transparent</item>
         <item name="android:navigationBarColor">@color/transparent</item>
-        <item name="android:enforceNavigationBarContrast">false</item>
-        <item name="android:enforceStatusBarContrast">false</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    </style>
+    <style name="Theme.NextGenLauncher" parent="Theme.NextGenLauncher.Base" />
+    <!-- Shows the app below while only a dialog is open -->
+    <style name="Theme.NextGenLauncher.Dialog" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
     </style>
 </resources>

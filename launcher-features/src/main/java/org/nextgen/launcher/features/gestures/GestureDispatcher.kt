@@ -1,14 +1,11 @@
 package org.nextgen.launcher.features.gestures
 
-import android.content.Context
 import org.nextgen.launcher.core.platform.StandalonePlatformBridge
 
 /**
- * Dispatches gesture actions to corresponding subsystems with fallback when
- * system privileges are unavailable.
+ * Runs the action assigned to a gesture.
  */
 class GestureDispatcher(
-    private val context: Context,
     private val platformBridge: StandalonePlatformBridge,
     private val callbacks: GestureCallbacks
 ) {
@@ -18,6 +15,7 @@ class GestureDispatcher(
         fun onOpenCommandPalette()
         fun onOpenSettings()
         fun onSwitchProfile()
+        fun onActionUnavailable(message: String)
     }
 
     fun dispatchAction(action: GestureAction) {
@@ -26,16 +24,20 @@ class GestureDispatcher(
             GestureAction.OPEN_APP_DRAWER -> callbacks.onOpenAppDrawer()
             GestureAction.OPEN_SEARCH -> callbacks.onOpenSearch()
             GestureAction.OPEN_COMMAND_PALETTE -> callbacks.onOpenCommandPalette()
-            GestureAction.OPEN_NOTIFICATIONS -> platformBridge.expandNotificationShade()
-            GestureAction.OPEN_QUICK_SETTINGS -> platformBridge.expandQuickSettings()
-            GestureAction.LOCK_DEVICE -> platformBridge.lockScreen()
-            GestureAction.ACTIVATE_NEXT_PROFILE -> callbacks.onSwitchProfile()
-            GestureAction.TOGGLE_FLASHLIGHT -> {
-                // Toggle torch
-                platformBridge.setTorchMode(true)
-            }
             GestureAction.OPEN_SETTINGS -> callbacks.onOpenSettings()
-            GestureAction.OPEN_RECENT_APPS -> Unit
+            GestureAction.ACTIVATE_NEXT_PROFILE -> callbacks.onSwitchProfile()
+            GestureAction.OPEN_NOTIFICATIONS ->
+                require(platformBridge.expandNotificationShade(), "Notifications are not available")
+            GestureAction.OPEN_QUICK_SETTINGS ->
+                require(platformBridge.expandQuickSettings(), "Quick settings are not available")
+            GestureAction.LOCK_DEVICE ->
+                require(platformBridge.lockScreen(), "Turn on \"Allow screen lock\" in Gestures settings first")
+            GestureAction.TOGGLE_FLASHLIGHT ->
+                require(platformBridge.toggleTorch(), "No flashlight available")
         }
+    }
+
+    private fun require(success: Boolean, message: String) {
+        if (!success) callbacks.onActionUnavailable(message)
     }
 }

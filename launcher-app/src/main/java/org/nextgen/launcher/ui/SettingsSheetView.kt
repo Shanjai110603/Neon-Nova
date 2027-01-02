@@ -1,323 +1,159 @@
 package org.nextgen.launcher.ui
 
-import android.app.AlertDialog
 import android.content.Context
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.util.AttributeSet
+import android.content.res.ColorStateList
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
-import android.widget.FrameLayout
-import android.widget.ImageView
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
-import android.widget.Switch
-import android.widget.TextView
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.SwitchCompat
+import org.nextgen.launcher.R
+import org.nextgen.launcher.features.settings.LauncherUiState
 import org.nextgen.launcher.features.settings.SettingItem
 import org.nextgen.launcher.features.settings.SettingsCategory
-import org.nextgen.launcher.features.settings.SettingsRepository
 
 /**
- * Complete 20-category launcher settings sheet with interactive preference controls.
+ * Launcher settings: a list of sections, each opening a page of controls.
  */
-class SettingsSheetView @JvmOverloads constructor(
+class SettingsSheetView(
     context: Context,
-    attrs: AttributeSet? = null,
-    defStyleAttr: Int = 0
-) : LinearLayout(context, attrs, defStyleAttr) {
+    private val itemsFor: (SettingsCategory, LauncherUiState) -> List<SettingItem>
+) : OverlayView(context) {
 
-    private val categoriesRecyclerView: RecyclerView
-    private val detailsContainer: LinearLayout
-    private val categoriesAdapter = CategoriesAdapter()
+    private val backButton = context.iconButton(R.drawable.ic_back, "Back") { onBack() }
+    private val titleText = context.text(22f, bold = true)
+    private val list = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(8), 0, dp(8), dp(24))
+    }
+    private val scroller = ScrollView(context).apply { addView(list) }
 
-    var settingsRepository: SettingsRepository? = null
-    var onCloseRequested: (() -> Unit)? = null
-
-    private val scope = CoroutineScope(Dispatchers.Main)
+    var category: SettingsCategory? = null
+        private set
 
     init {
-        orientation = VERTICAL
-        val bgDrawable = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            setColor(Color.parseColor("#F50D0F14"))
-        }
-        background = bgDrawable
-
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        setPadding(pad, (44 * resources.displayMetrics.density).toInt(), pad, pad)
-
-        // Settings Header
-        val headerRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
+        content.addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = (12 * resources.displayMetrics.density).toInt()
-            }
-            layoutParams = lp
-        }
+            setPadding(dp(4), dp(8), dp(16), dp(8))
+            addView(backButton)
+            addView(titleText)
+        })
+        content.addView(scroller, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+    }
 
-        val title = TextView(context).apply {
-            text = "Launcher Settings"
-            textSize = 22f
-            setTextColor(Color.WHITE)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
-        }
-        headerRow.addView(title)
+    override fun applyState(state: LauncherUiState) {
+        super.applyState(state)
+        setBackgroundColor(state.theme.background)
+        backButton.setColorFilter(state.theme.textPrimary)
+        titleText.setTextColor(state.theme.textPrimary)
+        if (isOpen) render()
+    }
 
-        val closeBtn = ImageView(context).apply {
-            setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
-            setColorFilter(Color.WHITE)
-            val s = (28 * resources.displayMetrics.density).toInt()
-            layoutParams = LayoutParams(s, s)
-            setOnClickListener { onCloseRequested?.invoke() }
-        }
-        headerRow.addView(closeBtn)
-        addView(headerRow)
+    override fun onOpened() = show(null)
 
-        // Body: Categories List
-        categoriesRecyclerView = RecyclerView(context).apply {
-            layoutManager = LinearLayoutManager(context)
-            adapter = categoriesAdapter
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        addView(categoriesRecyclerView)
+    override fun onBack() = if (category != null) show(null) else close()
 
-        // Details Container (when a category is selected)
-        detailsContainer = LinearLayout(context).apply {
-            orientation = VERTICAL
-            visibility = View.GONE
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        addView(detailsContainer)
+    fun show(category: SettingsCategory?) {
+        this.category = category
+        render()
+        scroller.scrollTo(0, 0)
+    }
 
-        categoriesAdapter.setCategories(SettingsCategory.values().toList())
-        categoriesAdapter.onCategoryClick = { cat ->
-            openCategoryDetails(cat)
+    /** Redraws the current page, e.g. after returning from a system settings screen. */
+    fun render() {
+        val page = category
+        titleText.text = page?.title ?: "Settings"
+        list.removeAllViews()
+        if (page == null) {
+            for (c in SettingsCategory.entries) list.addView(row(c.title, c.summary, iconRes = c.icon) { show(c) })
+        } else {
+            for (item in itemsFor(page, ui)) list.addView(viewFor(item))
         }
     }
 
-    private fun openCategoryDetails(category: SettingsCategory) {
-        val repo = settingsRepository ?: return
-        categoriesRecyclerView.visibility = View.GONE
-        detailsContainer.visibility = View.VISIBLE
-        detailsContainer.removeAllViews()
+    private fun row(title: String, description: String, trailing: String = "", iconRes: Int? = null, onClick: () -> Unit) = RowView(context).apply {
+        bind(ui.theme, title, description, trailing)
+        setSymbol(iconRes, ui.theme.primary, onPlate = true)
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        setOnClickListener { onClick() }
+    }
 
-        // Back button + Category title
-        val backRow = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            val pad = (8 * resources.displayMetrics.density).toInt()
-            setPadding(0, pad, 0, (16 * resources.displayMetrics.density).toInt())
-            isClickable = true
-            setOnClickListener {
-                detailsContainer.visibility = View.GONE
-                categoriesRecyclerView.visibility = View.VISIBLE
-            }
-        }
-        val backIcon = ImageView(context).apply {
-            setImageResource(android.R.drawable.ic_menu_revert)
-            setColorFilter(Color.parseColor("#4D88FF"))
-            val s = (24 * resources.displayMetrics.density).toInt()
-            layoutParams = LayoutParams(s, s)
-        }
-        backRow.addView(backIcon)
-
-        val catTitle = TextView(context).apply {
-            text = "  ${category.iconEmoji} ${category.title}"
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-        }
-        backRow.addView(catTitle)
-        detailsContainer.addView(backRow)
-
-        scope.launch {
-            val items = repo.getSettingsForCategory(category)
-            for (item in items) {
-                renderSettingItem(item)
-            }
+    private fun viewFor(item: SettingItem): View = when (item) {
+        is SettingItem.Action -> row(item.title, item.description, item.status, item.icon) { item.onClick() }
+        is SettingItem.Toggle -> toggle(item)
+        is SettingItem.Slider -> slider(item)
+        is SettingItem.Choice -> {
+            val current = item.options.firstOrNull { it.first == item.selected }?.second.orEmpty()
+            row(item.title, item.description, current) { choose(item) }
         }
     }
 
-    private fun renderSettingItem(item: SettingItem) {
-        val row = LinearLayout(context).apply {
-            orientation = VERTICAL
-            val pad = (12 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad, pad, pad)
-            val bg = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 14 * resources.displayMetrics.density
-                setColor(Color.parseColor("#181B22"))
-            }
-            background = bg
-            val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = (10 * resources.displayMetrics.density).toInt()
-            }
-            layoutParams = lp
+    private fun toggle(item: SettingItem.Toggle): View {
+        val switch = SwitchCompat(context).apply {
+            isChecked = item.isOn
+            // The row is the control; the switch only shows its state.
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            thumbTintList = ColorStateList(states, intArrayOf(ui.theme.primary, ui.theme.textSecondary))
+            trackTintList = ColorStateList(states, intArrayOf(ui.theme.primary.withAlpha(0x66), ui.theme.surfaceVariant))
         }
-
-        val title = TextView(context).apply {
-            text = item.title
-            textSize = 15f
-            setTextColor(Color.WHITE)
+        return row(item.title, item.description) { item.onToggle(!item.isOn) }.apply {
+            addView(switch)
+            contentDescription = "${item.title}, ${if (item.isOn) "on" else "off"}. ${item.description}"
         }
-        row.addView(title)
-
-        val desc = TextView(context).apply {
-            text = item.description
-            textSize = 12f
-            setTextColor(Color.parseColor("#9DA3AE"))
-            val lp = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = (2 * resources.displayMetrics.density).toInt()
-            }
-            layoutParams = lp
-        }
-        row.addView(desc)
-
-        when (item) {
-            is SettingItem.Toggle -> {
-                val switch = Switch(context).apply {
-                    isChecked = item.currentValue
-                    setOnCheckedChangeListener { _, isChecked -> item.onToggle(isChecked) }
-                }
-                row.addView(switch)
-            }
-            is SettingItem.Slider -> {
-                val valueText = TextView(context).apply {
-                    text = "Current: ${item.currentValue}"
-                    textSize = 13f
-                    setTextColor(Color.parseColor("#4D88FF"))
-                }
-                row.addView(valueText)
-
-                val seekBar = SeekBar(context).apply {
-                    max = item.maxValue - item.minValue
-                    progress = item.currentValue - item.minValue
-                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                        override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                            val v = item.minValue + progress
-                            valueText.text = "Current: $v"
-                            if (fromUser) item.onValueChange(v)
-                        }
-                        override fun onStartTrackingTouch(sb: SeekBar?) {}
-                        override fun onStopTrackingTouch(sb: SeekBar?) {}
-                    })
-                }
-                row.addView(seekBar)
-            }
-            is SettingItem.SingleChoice -> {
-                val currentText = TextView(context).apply {
-                    text = "Selected: ${item.selectedOption}"
-                    textSize = 13f
-                    setTextColor(Color.parseColor("#00E5FF"))
-                }
-                row.addView(currentText)
-                row.isClickable = true
-                row.setOnClickListener {
-                    AlertDialog.Builder(context)
-                        .setTitle(item.title)
-                        .setItems(item.options.toTypedArray()) { _, which ->
-                            val chosen = item.options[which]
-                            currentText.text = "Selected: $chosen"
-                            item.onSelect(chosen)
-                        }
-                        .show()
-                }
-            }
-            is SettingItem.Action -> {
-                row.isClickable = true
-                row.setOnClickListener { item.onClick() }
-            }
-        }
-        detailsContainer.addView(row)
     }
 
-    private class CategoriesAdapter : RecyclerView.Adapter<CategoriesAdapter.ViewHolder>() {
-        private val items = mutableListOf<SettingsCategory>()
-        var onCategoryClick: ((SettingsCategory) -> Unit)? = null
-
-        fun setCategories(newItems: List<SettingsCategory>) {
-            items.clear()
-            items.addAll(newItems)
-            notifyDataSetChanged()
-        }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val ctx = parent.context
-            val row = LinearLayout(ctx).apply {
-                orientation = HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                val pad = (12 * ctx.resources.displayMetrics.density).toInt()
-                setPadding(pad, pad, pad, pad)
-                val bg = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 14 * ctx.resources.displayMetrics.density
-                    setColor(Color.parseColor("#14161E"))
+    private fun slider(item: SettingItem.Slider): View {
+        val header = row(item.title, item.description, item.value.toString()) {}.apply { isClickable = false }
+        val bar = SeekBar(context).apply {
+            max = item.range.last - item.range.first
+            progress = item.value - item.range.first
+            contentDescription = item.title
+            progressTintList = ColorStateList.valueOf(ui.theme.primary)
+            thumbTintList = ColorStateList.valueOf(ui.theme.primary)
+            progressBackgroundTintList = ColorStateList.valueOf(ui.theme.textSecondary)
+            minimumHeight = dp(40)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                private var dragging = false
+                override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                    header.trailing.text = (item.range.first + progress).toString()
+                    // Keyboard and screen-reader steps have no "release" event.
+                    if (fromUser && !dragging) item.onChange(item.range.first + progress)
                 }
-                background = bg
-                val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = (8 * ctx.resources.displayMetrics.density).toInt()
+                override fun onStartTrackingTouch(bar: SeekBar) {
+                    dragging = true
                 }
-                layoutParams = lp
-                isClickable = true
-                isFocusable = true
-            }
-
-            val icon = TextView(ctx).apply {
-                textSize = 20f
-                val s = (36 * ctx.resources.displayMetrics.density).toInt()
-                layoutParams = LayoutParams(s, s)
-                gravity = Gravity.CENTER
-            }
-            row.addView(icon)
-
-            val textLayout = LinearLayout(ctx).apply {
-                orientation = VERTICAL
-                layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = (12 * ctx.resources.displayMetrics.density).toInt()
+                override fun onStopTrackingTouch(bar: SeekBar) {
+                    dragging = false
+                    // Applied on release: rebuilding the grid for every step would stutter.
+                    item.onChange(item.range.first + bar.progress)
                 }
-            }
-            val title = TextView(ctx).apply {
-                textSize = 15f
-                setTextColor(Color.WHITE)
-            }
-            textLayout.addView(title)
-
-            val desc = TextView(ctx).apply {
-                textSize = 12f
-                setTextColor(Color.parseColor("#9DA3AE"))
-            }
-            textLayout.addView(desc)
-            row.addView(textLayout)
-
-            return ViewHolder(row, icon, title, desc)
+            })
         }
-
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            val item = items[position]
-            holder.icon.text = item.iconEmoji
-            holder.title.text = item.title
-            holder.desc.text = item.summary
-
-            holder.itemView.setOnClickListener {
-                onCategoryClick?.invoke(item)
-            }
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(header)
+            addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
+    }
 
-        override fun getItemCount(): Int = items.size
-
-        class ViewHolder(
-            view: View,
-            val icon: TextView,
-            val title: TextView,
-            val desc: TextView
-        ) : RecyclerView.ViewHolder(view)
+    private fun choose(item: SettingItem.Choice) {
+        AlertDialog.Builder(context)
+            .setTitle(item.title)
+            .setSingleChoiceItems(
+                item.options.map { it.second }.toTypedArray(),
+                item.options.indexOfFirst { it.first == item.selected }
+            ) { dialog, which ->
+                dialog.dismiss()
+                item.onSelect(item.options[which].first)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 }

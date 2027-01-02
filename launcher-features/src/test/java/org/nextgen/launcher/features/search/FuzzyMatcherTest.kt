@@ -62,4 +62,12 @@ class FuzzyMatcherTest {
         val score = FuzzyMatcher.score("Calculator", "xyz987")
         assertEquals(0.0f, score, 0.01f)
     }
+
+    @Test
+    fun testTyposMatchWordsInsideLabels() {
+        assertTrue(FuzzyMatcher.score("Google Chrome", "chorme") > 0f)
+        assertTrue(FuzzyMatcher.score("Instagram", "instq") > 0f)
+        assertTrue(FuzzyMatcher.score("WhatsApp", "watsapp") > 0f)
+        assertEquals(0f, FuzzyMatcher.score("Maps", "mail"), 0f)
+    }
 }

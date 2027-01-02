@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.PorterDuff
@@ -13,133 +12,149 @@ import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.util.LruCache
+import android.widget.ImageView
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.nextgen.launcher.core.model.AppInfo
 import org.nextgen.launcher.features.themes.IconShape
 
+/** Two theme colours that replace an app's own. */
+data class IconTint(val symbol: Int, val plate: Int)
+
+data class IconStyle(val shape: IconShape, val tint: IconTint? = null)
+
 /**
- * Production Icon Engine managing adaptive icon masking, icon pack resolution,
- * and themed monochrome icon transformations.
+ * Renders app icons in the chosen shape off the main thread and caches the results.
  */
 class IconEngine(
     private val context: Context,
-    private val iconPackLoader: IconPackLoader = IconPackLoader(context)
+    private val scope: CoroutineScope,
+    private val renderDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
-    private var activePackPackage: String = ""
-    private var activePackMapping: Map<String, String> = emptyMap()
-    private val customIconCache = mutableMapOf<String, Drawable>()
+    private data class Key(val appId: String, val source: Int, val style: IconStyle, val size: Int, val pack: String?)
 
-    fun setIconPack(packPackage: String) {
-        activePackPackage = packPackage
-        activePackMapping = if (packPackage.isNotBlank()) {
-            iconPackLoader.loadIconPackMapping(packPackage)
-        } else {
-            emptyMap()
+    private val packs = IconPackLoader(context)
+
+    @Volatile
+    private var pack: IconPack? = null
+
+    private val cache = object : LruCache<Key, Bitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
+        override fun sizeOf(key: Key, value: Bitmap) = value.allocationByteCount
+    }
+
+    /** Switches icon packs. An empty or uninstalled package means no pack. */
+    fun usePack(packageName: String) {
+        if (packageName == pack?.packageName.orEmpty()) return
+        pack = if (packageName.isEmpty()) null else packs.open(packageName)
+    }
+
+    fun installedPacks(): List<IconPackLoader.IconPackInfo> = packs.installedPacks()
+
+    /** Shows the icon at once when cached, otherwise as soon as it is rendered. Safe for recycled views. */
+    fun loadInto(view: ImageView, app: AppInfo, style: IconStyle, sizePx: Int) {
+        // The source drawable changes whenever an app update reloads the catalog, which refreshes the entry.
+        val activePack = pack
+        val key = Key(app.id, System.identityHashCode(app.icon), style, sizePx, activePack?.packageName)
+        view.clearColorFilter()
+        view.tag = key
+        cache.get(key)?.let {
+            view.setImageBitmap(it)
+            return
+        }
+        view.setImageDrawable(null)
+        scope.launch {
+            val bitmap = withContext(renderDispatcher) { render(app, style, sizePx, activePack) }
+            cache.put(key, bitmap)
+            if (view.tag == key) view.setImageBitmap(bitmap)
         }
     }
 
-    /**
-     * Resolves the app icon taking into account:
-     * 1. Per-app manual icon overrides
-     * 2. Active third-party icon pack
-     * 3. Adaptive icon shape clipping
-     */
-    fun getProcessedIcon(app: AppInfo, shape: IconShape, sizePx: Int): Drawable {
-        // 1. Check custom override
-        customIconCache[app.id]?.let { return it }
-
-        // 2. Check active icon pack
-        if (activePackPackage.isNotBlank()) {
-            val componentKey = "${app.packageName}/${app.activityName}"
-            val drawableName = activePackMapping[componentKey] ?: activePackMapping[app.packageName]
-            if (drawableName != null) {
-                val packDrawable = iconPackLoader.loadDrawableFromPack(activePackPackage, drawableName)
-                if (packDrawable != null) return packDrawable
-            }
+    private fun render(app: AppInfo, style: IconStyle, sizePx: Int, pack: IconPack?): Bitmap {
+        // Pack artwork already has its intended outline, so it is not cut to the chosen shape.
+        pack?.iconFor(app.packageName, app.activityName)?.let { packIcon ->
+            val plain = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            packIcon.drawOn(Canvas(plain), 0, sizePx)
+            return withWorkBadge(plain, app, sizePx)
         }
-
-        // 3. Render base icon with custom shape masking
-        val baseDrawable = app.icon ?: context.packageManager.defaultActivityIcon
-        return maskIconToShape(baseDrawable, shape, sizePx)
+        val drawable = app.icon ?: context.packageManager.defaultActivityIcon
+        // Drawables keep mutable bounds, so one instance must not be drawn from two threads at once.
+        val shaped = synchronized(drawable) {
+            if (style.tint == null) drawShaped(drawable, style.shape, sizePx)
+            else drawThemed(app, drawable, style.shape, style.tint, sizePx)
+        }
+        return withWorkBadge(shaped, app, sizePx)
     }
 
-    /**
-     * Generates a modern Material You themed monochrome icon with primary tint.
-     */
-    fun createMonochromeThemedIcon(
-        drawable: Drawable,
-        tintColor: Int,
-        backgroundColor: Int,
-        shape: IconShape,
-        sizePx: Int
-    ): Drawable {
-        val outputBitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(outputBitmap)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        // Draw shaped background
-        val path = ShapeUtils.createShapePath(shape, sizePx.toFloat(), sizePx.toFloat())
-        paint.color = backgroundColor
-        paint.style = Paint.Style.FILL
-        canvas.drawPath(path, paint)
-
-        // Render grayscale filtered foreground icon
-        val innerSize = (sizePx * 0.60f).toInt()
-        val offset = (sizePx - innerSize) / 2
-        val iconBitmap = drawableToBitmap(drawable, innerSize, innerSize)
-
-        // Apply grayscale color matrix
-        val matrix = ColorMatrix()
-        matrix.setSaturation(0f)
-        val filter = ColorMatrixColorFilter(matrix)
-        paint.colorFilter = filter
-
-        canvas.drawBitmap(iconBitmap, offset.toFloat(), offset.toFloat(), paint)
-
-        // Apply primary color tint using Screen / SRC_ATOP mode
-        paint.colorFilter = null
-        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
-        paint.color = tintColor
-        canvas.drawRect(0f, 0f, sizePx.toFloat(), sizePx.toFloat(), paint)
-
-        return BitmapDrawable(context.resources, outputBitmap)
+    private fun withWorkBadge(shaped: Bitmap, app: AppInfo, sizePx: Int): Bitmap {
+        val user = app.userHandle
+        if (!app.isWorkProfile || user == null) return shaped
+        val badged = context.packageManager.getUserBadgedIcon(BitmapDrawable(context.resources, shaped), user)
+        return Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).also { badged.drawOn(Canvas(it), 0, sizePx) }
     }
 
-    private fun maskIconToShape(drawable: Drawable, shape: IconShape, sizePx: Int): Drawable {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && drawable is AdaptiveIconDrawable) {
-            // Adaptive icons have built-in foreground & background layers
-            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            val path = ShapeUtils.createShapePath(shape, sizePx.toFloat(), sizePx.toFloat())
-
-            canvas.clipPath(path)
-            drawable.setBounds(0, 0, sizePx, sizePx)
-            drawable.draw(canvas)
-            return BitmapDrawable(context.resources, bitmap)
-        }
-
-        // Standard legacy drawable: clip to shape
-        val srcBitmap = drawableToBitmap(drawable, sizePx, sizePx)
-        val output = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    /** Uses the app's own themed symbol, then ours, and otherwise recolours the normal icon. */
+    private fun drawThemed(app: AppInfo, drawable: Drawable, shape: IconShape, tint: IconTint, size: Int): Bitmap {
+        val monochrome = if (Build.VERSION.SDK_INT >= 33) (drawable as? AdaptiveIconDrawable)?.monochrome else null
+        // Shortcuts have no activity and keep their own picture.
+        val glyph = if (monochrome == null && app.activityName.isNotEmpty()) AppGlyphs.forPackage(app.packageName) else null
+        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        val path = ShapeUtils.createShapePath(shape, sizePx.toFloat(), sizePx.toFloat())
-        canvas.drawPath(path, paint)
-
-        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-        canvas.drawBitmap(srcBitmap, 0f, 0f, paint)
-
-        return BitmapDrawable(context.resources, output)
+        if (monochrome == null && glyph == null) {
+            val normal = drawShaped(drawable, shape, size)
+            canvas.drawBitmap(normal, 0f, 0f, Paint().apply { colorFilter = duotone(tint) })
+            normal.recycle()
+            return output
+        }
+        val outline = ShapeUtils.createShapePath(shape, size.toFloat(), size.toFloat())
+        canvas.drawPath(outline, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint.plate })
+        canvas.clipPath(outline)
+        val symbol = (monochrome ?: ContextCompat.getDrawable(context, glyph!!)!!).mutate()
+        symbol.setTint(tint.symbol)
+        if (monochrome != null) symbol.drawOn(canvas, -size / 4, size + size / 4) else symbol.drawOn(canvas, size / 4, size - size / 4)
+        return output
     }
 
-    private fun drawableToBitmap(drawable: Drawable, width: Int, height: Int): Bitmap {
-        if (drawable is BitmapDrawable && drawable.bitmap != null) {
-            return Bitmap.createScaledBitmap(drawable.bitmap, width, height, true)
+    /** Maps dark to the plate colour and bright to the symbol colour. */
+    private fun duotone(tint: IconTint): ColorMatrixColorFilter {
+        fun row(channel: (Int) -> Int): List<Float> {
+            val from = channel(tint.plate)
+            val scale = (channel(tint.symbol) - from) / 255f
+            return listOf(0.299f * scale, 0.587f * scale, 0.114f * scale, 0f, from.toFloat())
         }
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        drawable.setBounds(0, 0, canvas.width, canvas.height)
-        drawable.draw(canvas)
-        return bitmap
+        return ColorMatrixColorFilter(
+            (row(Color::red) + row(Color::green) + row(Color::blue) + listOf(0f, 0f, 0f, 1f, 0f)).toFloatArray()
+        )
+    }
+
+    private fun drawShaped(drawable: Drawable, shape: IconShape, size: Int): Bitmap {
+        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawPath(ShapeUtils.createShapePath(shape, size.toFloat(), size.toFloat()), paint)
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+
+        val content = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val contentCanvas = Canvas(content)
+        if (drawable is AdaptiveIconDrawable) {
+            // Layers are 108dp for a 72dp visible area. Drawing them directly replaces the system mask with ours.
+            val bleed = size / 4
+            drawable.background?.drawOn(contentCanvas, -bleed, size + bleed)
+            drawable.foreground?.drawOn(contentCanvas, -bleed, size + bleed)
+        } else {
+            drawable.drawOn(contentCanvas, 0, size)
+        }
+        canvas.drawBitmap(content, 0f, 0f, paint)
+        content.recycle()
+        return output
+    }
+
+    private fun Drawable.drawOn(canvas: Canvas, start: Int, end: Int) {
+        setBounds(start, start, end, end)
+        draw(canvas)
     }
 }

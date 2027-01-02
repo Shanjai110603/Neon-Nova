@@ -1,86 +1,51 @@
 package org.nextgen.launcher.features.appdrawer
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import org.nextgen.launcher.core.data.AppRepository
 import org.nextgen.launcher.core.model.AppCategory
 import org.nextgen.launcher.core.model.AppInfo
 
-enum class DrawerViewMode {
-    GRID,
-    LIST
+enum class DrawerViewMode(val title: String) {
+    GRID("Grid"),
+    LIST("List")
 }
 
-enum class AppSortOrder {
-    ALPHABETICAL,
-    MOST_USED,
-    RECENTLY_INSTALLED
+enum class DrawerSort(val title: String) {
+    NAME("Name"),
+    MOST_USED("Most used"),
+    NEWEST("Newest first");
+
+    companion object {
+        fun of(name: String) = entries.firstOrNull { it.name == name } ?: NAME
+    }
 }
 
 /**
- * Controller managing app drawer presentation state, category filtering,
- * fast-scroll indexing, and sorting modes.
+ * Drawer filtering and alphabetical indexing.
  */
-class DrawerController(
-    private val appRepository: AppRepository
-) {
-    private val _viewMode = MutableStateFlow(DrawerViewMode.GRID)
-    val viewMode: StateFlow<DrawerViewMode> = _viewMode.asStateFlow()
+object DrawerController {
 
-    private val _sortOrder = MutableStateFlow(AppSortOrder.ALPHABETICAL)
-    val sortOrder: StateFlow<AppSortOrder> = _sortOrder.asStateFlow()
+    /** "All" followed by every category that currently has apps. */
+    fun categoriesIn(apps: List<AppInfo>): List<AppCategory> =
+        listOf(AppCategory.ALL) + AppCategory.entries.filter { c -> c != AppCategory.ALL && apps.any { it.category == c } }
 
-    private val _selectedCategory = MutableStateFlow(AppCategory.ALL)
-    val selectedCategory: StateFlow<AppCategory> = _selectedCategory.asStateFlow()
-
-    fun setViewMode(mode: DrawerViewMode) {
-        _viewMode.value = mode
+    fun filter(apps: List<AppInfo>, category: AppCategory, query: String): List<AppInfo> = apps.filter {
+        (category == AppCategory.ALL || it.category == category) &&
+            (query.isBlank() || it.displayLabel.contains(query.trim(), ignoreCase = true))
     }
 
-    fun setSortOrder(order: AppSortOrder) {
-        _sortOrder.value = order
+    /** [apps] must be sorted by name, which then also decides ties. */
+    fun sort(apps: List<AppInfo>, sort: DrawerSort): List<AppInfo> = when (sort) {
+        DrawerSort.NAME -> apps
+        DrawerSort.MOST_USED -> apps.sortedByDescending { it.launchCount }
+        DrawerSort.NEWEST -> apps.sortedByDescending { it.firstInstallTime }
     }
 
-    fun setSelectedCategory(category: AppCategory) {
-        _selectedCategory.value = category
+    /** First position of each initial letter; labels that do not start with A–Z are grouped under '#'. */
+    fun alphabetIndex(apps: List<AppInfo>): Map<Char, Int> {
+        val index = linkedMapOf<Char, Int>()
+        apps.forEachIndexed { position, app -> index.putIfAbsent(sectionOf(app), position) }
+        return index
     }
 
-    /**
-     * Filters and sorts apps based on active category and sort order.
-     */
-    fun getVisibleApps(): List<AppInfo> {
-        val allApps = appRepository.appsFlow.value
-        val category = _selectedCategory.value
-
-        val filtered = if (category == AppCategory.ALL) {
-            allApps
-        } else {
-            allApps.filter { it.category == category }
-        }
-
-        return when (_sortOrder.value) {
-            AppSortOrder.ALPHABETICAL -> filtered.sortedBy { it.displayLabel.lowercase() }
-            AppSortOrder.MOST_USED -> filtered.sortedByDescending { it.launchCount }
-            AppSortOrder.RECENTLY_INSTALLED -> filtered.sortedByDescending { it.firstInstallTime }
-        }
-    }
-
-    /**
-     * Builds alphabetical section map (e.g. 'A' -> position 0, 'B' -> position 12)
-     * for high-speed touch scrub fast-scrolling.
-     */
-    fun getAlphabeticalIndexMap(): Map<Char, Int> {
-        val apps = getVisibleApps()
-        val indexMap = linkedMapOf<Char, Int>()
-
-        for ((index, app) in apps.withIndex()) {
-            val firstChar = app.displayLabel.firstOrNull()?.uppercaseChar() ?: '#'
-            val key = if (firstChar in 'A'..'Z') firstChar else '#'
-            if (!indexMap.containsKey(key)) {
-                indexMap[key] = index
-            }
-        }
-        return indexMap
-    }
+    fun sectionOf(app: AppInfo): Char =
+        app.displayLabel.firstOrNull()?.uppercaseChar()?.takeIf { it in 'A'..'Z' } ?: '#'
 }

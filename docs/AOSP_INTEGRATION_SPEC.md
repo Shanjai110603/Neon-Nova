@@ -1,5 +1,7 @@
 # NextGen Android OS Launcher - AOSP System Integration Specification
 
+> **Status:** This is a design proposal for building the launcher into a system image. None of the privileged parts exist in this repository yet.
+
 ## 1. Scope & Purpose
 
 This document provides system software engineers, platform integrators, and ROM maintainers with the exact technical specifications required to build and integrate **NextGen Launcher** directly into an AOSP system image as the default privileged system home application (`priv-app`).

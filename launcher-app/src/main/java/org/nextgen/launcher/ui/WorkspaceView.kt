@@ -1,104 +1,131 @@
 package org.nextgen.launcher.ui
 
 import android.content.Context
-import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.VelocityTracker
+import android.view.View
 import android.view.ViewConfiguration
-import android.widget.FrameLayout
-import android.widget.Scroller
-import org.nextgen.launcher.core.model.AppInfo
-import org.nextgen.launcher.core.model.WorkspaceItem
-import org.nextgen.launcher.features.icons.IconEngine
-import org.nextgen.launcher.features.widgets.WidgetManager
+import android.view.ViewGroup
+import android.widget.OverScroller
 import kotlin.math.abs
+import org.nextgen.launcher.core.model.ItemPosition
+import org.nextgen.launcher.features.workspace.LayoutState
+import org.nextgen.launcher.features.workspace.PageEffect
 
 /**
- * Paged workspace container supporting fluid multi-page horizontal scrolling,
- * page snapping physics, and page indicator tracking.
+ * Horizontally paged home screen.
  */
-class WorkspaceView @JvmOverloads constructor(
-    context: Context,
-    attrs: AttributeSet? = null,
-    defStyleAttr: Int = 0
-) : FrameLayout(context, attrs, defStyleAttr) {
+class WorkspaceView(context: Context) : ViewGroup(context) {
 
-    private val scroller = Scroller(context)
-    private var velocityTracker: VelocityTracker? = null
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private val minFlingVelocity = ViewConfiguration.get(context).scaledMinimumFlingVelocity
+    private val scroller = OverScroller(context)
+    private val config = ViewConfiguration.get(context)
+    private var velocity: VelocityTracker? = null
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var isPaging = false
+
+    private var columns = 0
+    private var rows = 0
 
     var currentPage = 0
         private set
-    var pageCount = 3
-        private set
+    val pageCount: Int get() = childCount
+    var reducedMotion = false
+    private var effect = PageEffect.SLIDE
 
-    private var downX = 0f
-    private var isDragging = false
+    var onPageChanged: () -> Unit = {}
+    var onEmptySpaceLongClick: () -> Unit = {}
 
-    var onPageChangedListener: ((Int) -> Unit)? = null
+    val currentPageView: WorkspacePageView get() = getChildAt(currentPage) as WorkspacePageView
 
-    private val pages = mutableListOf<WorkspacePageView>()
-
-    fun setupPages(
-        count: Int,
-        columns: Int = 5,
-        rows: Int = 6
-    ) {
-        pageCount = count
-        removeAllViews()
-        pages.clear()
-
-        for (i in 0 until count) {
-            val pageView = WorkspacePageView(context, i, columns, rows)
-            pages.add(pageView)
-            addView(pageView)
+    fun bind(layout: LayoutState, content: HomeContent, views: HomeItemViews, extraPage: Boolean) {
+        if (columns != content.ui.columns || rows != content.ui.rows) {
+            columns = content.ui.columns
+            rows = content.ui.rows
+            removeAllViews()
         }
-        requestLayout()
+        reducedMotion = content.ui.reducedMotion
+        effect = if (reducedMotion) PageEffect.SLIDE else PageEffect.of(content.ui.settings.pageEffect)
+        val wanted = layout.pageCount + if (extraPage) 1 else 0
+        while (childCount > wanted) removeViewAt(childCount - 1)
+        while (childCount < wanted) addView(newPage())
+        val byPage = layout.items.groupBy { it.position.pageIndex }
+        for (i in 0 until childCount) (getChildAt(i) as WorkspacePageView).bind(byPage[i].orEmpty(), content, views)
+        if (currentPage >= childCount) snapToPage(childCount - 1, animate = false)
+        posePages()
+        updateAccessibility()
+        onPageChanged()
     }
 
-    fun bindPageItems(
-        allItems: List<WorkspaceItem>,
-        allApps: List<AppInfo>,
-        iconEngine: IconEngine,
-        widgetManager: WidgetManager,
-        onAppClick: (AppInfo) -> Unit,
-        onAppLongClick: (AppInfo, android.view.View) -> Unit,
-        onFolderClick: (WorkspaceItem.Folder) -> Unit
-    ) {
-        for (page in pages) {
-            val pageItems = allItems.filter { it.position.pageIndex == page.pageIndex }
-            page.bindItems(
-                pageItems,
-                allApps,
-                iconEngine,
-                widgetManager,
-                onAppClick,
-                onAppLongClick,
-                onFolderClick
-            )
+    private fun newPage() = WorkspacePageView(context, columns, rows).apply {
+        setOnLongClickListener {
+            onEmptySpaceLongClick()
+            true
         }
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        val w = measuredWidth
-        val h = measuredHeight
+    fun snapToPage(page: Int, animate: Boolean = true) {
+        currentPage = page.coerceIn(0, (childCount - 1).coerceAtLeast(0))
+        val target = currentPage * width
+        scroller.forceFinished(true)
+        if (animate && !reducedMotion && width > 0) {
+            scroller.startScroll(scrollX, 0, target - scrollX, 0, 280)
+            postInvalidateOnAnimation()
+        } else {
+            scrollTo(target, 0)
+        }
+        updateAccessibility()
+        onPageChanged()
+    }
+
+    private fun posePages() {
+        if (width == 0) return
         for (i in 0 until childCount) {
-            getChildAt(i).measure(
-                MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
-            )
+            val page = getChildAt(i)
+            val offset = (i * width - scrollX) / width.toFloat()
+            val pose = effect.pose(offset)
+            page.alpha = pose.alpha
+            page.scaleX = pose.scale
+            page.scaleY = pose.scale
+            page.translationX = pose.shift * width
+            page.rotationY = pose.rotation
+            page.cameraDistance = width * 8f
+            page.pivotX = if (effect != PageEffect.CUBE) width / 2f else if (offset < 0) width.toFloat() else 0f
+            page.pivotY = height / 2f
         }
     }
 
-    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        val w = right - left
-        val h = bottom - top
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        posePages()
+    }
+
+    /** Only the visible page may be explored by screen readers and keyboards. */
+    private fun updateAccessibility() {
         for (i in 0 until childCount) {
-            val child = getChildAt(i)
-            val childLeft = i * w
-            child.layout(childLeft, 0, childLeft + w, h)
+            val page = getChildAt(i) as ViewGroup
+            page.importantForAccessibility =
+                if (i == currentPage) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            page.descendantFocusability = if (i == currentPage) FOCUS_AFTER_DESCENDANTS else FOCUS_BLOCK_DESCENDANTS
+        }
+    }
+
+    fun itemViewAt(x: Float, y: Float): View? = if (childCount == 0) null else currentPageView.itemViewAt(x, y)
+
+    fun viewFor(itemId: String): View? =
+        (0 until childCount).firstNotNullOfOrNull { (getChildAt(it) as WorkspacePageView).viewFor(itemId) }
+
+    fun showHighlight(position: ItemPosition?, color: Int = 0) {
+        for (i in 0 until childCount) {
+            (getChildAt(i) as WorkspacePageView).showHighlight(position?.takeIf { it.pageIndex == i }, color)
+        }
+    }
+
+    override fun computeScroll() {
+        if (scroller.computeScrollOffset()) {
+            scrollTo(scroller.currX, 0)
+            postInvalidateOnAnimation()
         }
     }
 
@@ -106,59 +133,80 @@ class WorkspaceView @JvmOverloads constructor(
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
-                isDragging = false
-                if (!scroller.isFinished) scroller.abortAnimation()
+                downY = ev.y
+                lastX = ev.x
+                isPaging = !scroller.isFinished
+                velocity?.recycle()
+                velocity = VelocityTracker.obtain().apply { addMovement(ev) }
             }
             MotionEvent.ACTION_MOVE -> {
-                val dx = ev.x - downX
-                if (abs(dx) > touchSlop) {
-                    isDragging = true
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                }
+                velocity?.addMovement(ev)
+                val dx = abs(ev.x - downX)
+                if (!isPaging && dx > config.scaledPagingTouchSlop && dx > abs(ev.y - downY)) startPaging(ev.x)
             }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> isPaging = false
         }
-        return isDragging
+        return isPaging
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (velocityTracker == null) velocityTracker = VelocityTracker.obtain()
-        velocityTracker?.addMovement(event)
+    private fun startPaging(x: Float) {
+        isPaging = true
+        lastX = x
+        scroller.forceFinished(true)
+        parent.requestDisallowInterceptTouchEvent(true)
+    }
 
-        when (event.actionMasked) {
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        velocity?.addMovement(ev)
+        when (ev.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
-                val dx = downX - event.x
-                scrollTo((currentPage * width + dx).toInt().coerceIn(0, (pageCount - 1) * width), 0)
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                velocityTracker?.computeCurrentVelocity(1000)
-                val velocityX = velocityTracker?.xVelocity ?: 0f
-
-                val targetPage = when {
-                    velocityX < -minFlingVelocity && currentPage < pageCount - 1 -> currentPage + 1
-                    velocityX > minFlingVelocity && currentPage > 0 -> currentPage - 1
-                    else -> ((scrollX + width / 2) / width).coerceIn(0, pageCount - 1)
+                if (!isPaging && abs(ev.x - downX) > config.scaledPagingTouchSlop) startPaging(ev.x)
+                if (isPaging) {
+                    val limit = ((childCount - 1) * width).coerceAtLeast(0)
+                    var delta = lastX - ev.x
+                    if (scrollX + delta < 0 || scrollX + delta > limit) delta /= 3f // resistance past the ends
+                    scrollBy(delta.toInt(), 0)
+                    lastX = ev.x
                 }
-                snapToPage(targetPage)
-                velocityTracker?.recycle()
-                velocityTracker = null
+            }
+            MotionEvent.ACTION_UP -> {
+                velocity?.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
+                val speed = velocity?.xVelocity ?: 0f
+                val page = when {
+                    speed < -FLING_VELOCITY -> currentPage + 1
+                    speed > FLING_VELOCITY -> currentPage - 1
+                    width > 0 -> (scrollX + width / 2) / width
+                    else -> currentPage
+                }
+                isPaging = false
+                snapToPage(page)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                isPaging = false
+                snapToPage(currentPage)
             }
         }
         return true
     }
 
-    fun snapToPage(page: Int) {
-        currentPage = page.coerceIn(0, pageCount - 1)
-        val destX = currentPage * width
-        val delta = destX - scrollX
-        scroller.startScroll(scrollX, 0, delta, 0, 300)
-        invalidate()
-        onPageChangedListener?.invoke(currentPage)
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+        val w = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
+        val h = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
+        for (i in 0 until childCount) getChildAt(i).measure(w, h)
     }
 
-    override fun computeScroll() {
-        if (scroller.computeScrollOffset()) {
-            scrollTo(scroller.currX, scroller.currY)
-            postInvalidateOnAnimation()
-        }
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        for (i in 0 until childCount) getChildAt(i).layout(i * width, 0, (i + 1) * width, height)
+        posePages()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        scroller.forceFinished(true)
+        scrollTo(currentPage * w, 0)
+    }
+
+    private companion object {
+        const val FLING_VELOCITY = 800f
     }
 }

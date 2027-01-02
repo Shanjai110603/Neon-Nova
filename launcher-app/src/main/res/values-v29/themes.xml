@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.NextGenLauncher" parent="Theme.NextGenLauncher.Base">
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+    </style>
+</resources>

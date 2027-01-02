@@ -1,209 +1,200 @@
 package org.nextgen.launcher.features.settings
 
-import android.content.Context
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import org.nextgen.launcher.core.data.LauncherSettings
 import org.nextgen.launcher.core.data.PreferencesManager
-import org.nextgen.launcher.features.diagnostics.DiagnosticRecorder
-import org.nextgen.launcher.features.themes.ThemeEngine
-import org.nextgen.launcher.features.themes.ThemePresets
+import org.nextgen.launcher.features.automation.AutomationAction
+import org.nextgen.launcher.features.automation.AutomationRule
+import org.nextgen.launcher.features.automation.AutomationRules
+import org.nextgen.launcher.features.appdrawer.DrawerSort
+import org.nextgen.launcher.features.appdrawer.DrawerViewMode
+import org.nextgen.launcher.features.gestures.GestureAction
+import org.nextgen.launcher.features.gestures.GestureType
+import org.nextgen.launcher.features.profiles.DefaultProfiles
+import org.nextgen.launcher.features.themes.IconShape
+import org.nextgen.launcher.features.themes.ThemeMode
+import org.nextgen.launcher.features.workspace.PageEffect
+
+/** Settings that need an activity, a system screen or the user's fingerprint. */
+interface SettingsActions {
+    val versionName: String
+    val isDefaultLauncher: Boolean
+    val isScreenLockAllowed: Boolean
+    val areNotificationDotsAllowed: Boolean
+    val areWidgetsPaused: Boolean
+    fun resumeWidgets()
+
+    /** False on tablets, which always rotate. */
+    val canLockRotation: Boolean
+
+    /** Package name to label. */
+    val iconPacks: List<Pair<String, String>>
+    fun openNotificationAccess()
+    fun addAutomationRule()
+    fun editAutomationRule(rule: AutomationRule)
+    fun createBackup()
+    fun restoreBackup()
+    fun openHiddenApps()
+    fun setHiddenAppsLock(enabled: Boolean)
+    fun setScreenLockAllowed(allowed: Boolean)
+    fun switchProfile(id: String)
+    fun chooseWallpaper()
+    fun chooseDefaultLauncher()
+    fun shareDiagnostics()
+    fun confirmResetAll()
+}
 
 /**
- * Settings repository providing fully functional, persistent setting definitions
- * across all 20 required system configuration categories.
+ * Describes the settings in each section and applies changes to them.
  */
 class SettingsRepository(
-    private val context: Context,
     private val preferencesManager: PreferencesManager,
-    private val themeEngine: ThemeEngine,
-    private val diagnosticRecorder: DiagnosticRecorder,
-    private val onResetToDefaults: () -> Unit
+    private val scope: CoroutineScope
 ) {
-    private val scope = CoroutineScope(Dispatchers.Main)
+    private fun save(change: (LauncherSettings) -> LauncherSettings) {
+        scope.launch { preferencesManager.update(change) }
+    }
 
-    suspend fun getSettingsForCategory(category: SettingsCategory): List<SettingItem> {
+    fun itemsFor(category: SettingsCategory, state: LauncherUiState, actions: SettingsActions): List<SettingItem> {
+        val s = state.settings
         return when (category) {
             SettingsCategory.HOME_SCREEN -> listOf(
-                SettingItem.Slider(
-                    key = "grid_columns",
-                    title = "Grid Columns",
-                    description = "Number of horizontal app columns on home screen (4 - 7)",
-                    minValue = 4,
-                    maxValue = 7,
-                    currentValue = preferencesManager.gridColumns.first(),
-                    onValueChange = { scope.launch { preferencesManager.setGridColumns(it) } }
-                ),
-                SettingItem.Slider(
-                    key = "grid_rows",
-                    title = "Grid Rows",
-                    description = "Number of vertical app rows on home screen (4 - 8)",
-                    minValue = 4,
-                    maxValue = 8,
-                    currentValue = preferencesManager.gridRows.first(),
-                    onValueChange = { scope.launch { preferencesManager.setGridRows(it) } }
-                ),
-                SettingItem.Slider(
-                    key = "dock_columns",
-                    title = "Dock Columns",
-                    description = "Number of pinned app icons in the dock (3 - 7)",
-                    minValue = 3,
-                    maxValue = 7,
-                    currentValue = preferencesManager.dockColumns.first(),
-                    onValueChange = { scope.launch { preferencesManager.setDockColumns(it) } }
-                ),
+                SettingItem.Choice(
+                    "Style", "The list keeps up to $MAX_FAVOURITES favourites within reach of your thumb",
+                    HomeStyle.entries.map { it.name to it.title }, s.homeStyle
+                ) { v -> save { it.copy(homeStyle = v) } }
+            ) + (if (state.isListHome) emptyList() else gridItems(s, actions)) +
+                SettingItem.Toggle("Search bar", "Also holds the All apps button. Gestures still open both.", s.showSearchBar) { v -> save { it.copy(showSearchBar = v) } } +
+                SettingItem.Toggle("Lock layout", "Prevents moving, adding or removing items", s.layoutLocked) { v -> save { it.copy(layoutLocked = v) } } +
                 SettingItem.Toggle(
-                    key = "layout_locked",
-                    title = "Lock Home Screen Layout",
-                    description = "Prevents accidental moving or deleting of icons and widgets",
-                    currentValue = preferencesManager.isLayoutLocked.first(),
-                    onToggle = { scope.launch { preferencesManager.setLayoutLocked(it) } }
-                )
-            )
+                    "Notification dots", "Needs notification access. Only which apps have notifications is used, never their text.",
+                    actions.areNotificationDotsAllowed
+                ) { actions.openNotificationAccess() } +
+                rotationItems(s, actions)
 
             SettingsCategory.APP_DRAWER -> listOf(
-                SettingItem.SingleChoice(
-                    key = "drawer_view_mode",
-                    title = "Drawer Layout",
-                    description = "Display apps as a vertical grid or clean list",
-                    options = listOf("GRID", "LIST"),
-                    selectedOption = preferencesManager.drawerViewMode.first(),
-                    onSelect = { scope.launch { preferencesManager.setDrawerViewMode(it) } }
-                ),
-                SettingItem.Slider(
-                    key = "drawer_columns",
-                    title = "Drawer Columns",
-                    description = "Number of app columns inside the drawer (4 - 6)",
-                    minValue = 4,
-                    maxValue = 6,
-                    currentValue = preferencesManager.drawerColumns.first(),
-                    onValueChange = { scope.launch { preferencesManager.setDrawerColumns(it) } }
-                )
+                SettingItem.Choice("Layout", "How apps are arranged", DrawerViewMode.entries.map { it.name to it.title }, s.drawerViewMode) { v ->
+                    save { it.copy(drawerViewMode = v) }
+                },
+                SettingItem.Choice(
+                    "Sort by", "Choosing a letter on the side strip always uses name order",
+                    DrawerSort.entries.map { it.name to it.title }, s.drawerSort
+                ) { v -> save { it.copy(drawerSort = v) } },
+                SettingItem.Slider("Columns", "Used by the grid layout", 3..6, s.drawerColumns) { v -> save { it.copy(drawerColumns = v) } }
             )
 
             SettingsCategory.ICONS -> listOf(
-                SettingItem.SingleChoice(
-                    key = "icon_shape",
-                    title = "Adaptive Icon Shape",
-                    description = "Geometric mask applied to app icons",
-                    options = listOf("ROUNDED_SQUARE", "CIRCLE", "SQUIRCLE", "TEARDROP", "HEXAGON"),
-                    selectedOption = preferencesManager.iconShape.first(),
-                    onSelect = { scope.launch { preferencesManager.setIconShape(it) } }
-                ),
-                SettingItem.Slider(
-                    key = "icon_size",
-                    title = "Icon Size",
-                    description = "Size of icons in dp (44 - 68)",
-                    minValue = 44,
-                    maxValue = 68,
-                    currentValue = preferencesManager.iconSizeDp.first(),
-                    onValueChange = { scope.launch { preferencesManager.setIconSizeDp(it) } }
-                ),
+                SettingItem.Choice(
+                    "Icon pack", if (actions.iconPacks.isEmpty()) "No icon packs are installed" else "Apps missing from the pack keep their own icon",
+                    listOf("" to "None") + actions.iconPacks, s.iconPack
+                ) { v -> save { it.copy(iconPack = v) } },
                 SettingItem.Toggle(
-                    key = "show_labels",
-                    title = "Show Icon Labels",
-                    description = "Displays text names underneath app icons",
-                    currentValue = preferencesManager.showLabels.first(),
-                    onToggle = { scope.launch { preferencesManager.setShowLabels(it) } }
-                )
+                    "Themed icons", "Recolours app icons to match the launcher theme", s.themedIcons
+                ) { v -> save { it.copy(themedIcons = v) } },
+                SettingItem.Choice("Shape", "Not used for icons from a pack", IconShape.entries.map { it.name to it.title }, s.iconShape) { v ->
+                    save { it.copy(iconShape = v) }
+                },
+                SettingItem.Slider("Size", "In dp", 40..68, s.iconSizeDp) { v -> save { it.copy(iconSizeDp = v) } },
+                SettingItem.Toggle("Labels on home screen", "Shows app names under icons", s.showLabels) { v -> save { it.copy(showLabels = v) } }
             )
 
             SettingsCategory.APPEARANCE -> listOf(
-                SettingItem.SingleChoice(
-                    key = "theme_mode",
-                    title = "Theme Mode",
-                    description = "Select primary display theme palette",
-                    options = listOf("AMOLED_BLACK", "DARK", "LIGHT", "AUTO"),
-                    selectedOption = preferencesManager.themeMode.first(),
-                    onSelect = { mode ->
-                        scope.launch {
-                            preferencesManager.setThemeMode(mode)
-                            val preset = when (mode) {
-                                "AMOLED_BLACK" -> ThemePresets.AMOLED_STEALTH
-                                "LIGHT" -> ThemePresets.NORDIC_LIGHT
-                                else -> ThemePresets.MINIMAL_MONOCHROME
-                            }
-                            themeEngine.applyPreset(preset)
-                        }
-                    }
-                ),
-                SettingItem.Action(
-                    key = "extract_monet",
-                    title = "Extract Colors from Wallpaper",
-                    description = "Generates dynamic Material You color tokens from current wallpaper",
-                    onClick = {
-                        val dynamicTokens = themeEngine.extractWallpaperColors()
-                        if (dynamicTokens != null) {
-                            themeEngine.applyPreset(dynamicTokens)
-                        }
-                    }
-                )
+                SettingItem.Choice(
+                    "Theme",
+                    if (state.profile == DefaultProfiles.PERSONAL) "Colours for the dock, drawer and menus"
+                    else "The ${state.profile.name} profile uses its own theme. Your choice applies in Personal.",
+                    ThemeMode.entries.map { it.name to it.title },
+                    s.themeMode
+                ) { v -> save { it.copy(themeMode = v) } },
+                SettingItem.Action("Wallpaper", "Choose a new wallpaper", onClick = actions::chooseWallpaper),
+                SettingItem.Choice(
+                    "Page effect", "How home pages move when you swipe", PageEffect.entries.map { it.name to it.title }, s.pageEffect
+                ) { v -> save { it.copy(pageEffect = v) } },
+                SettingItem.Toggle("Hide status bar", "Swipe down from the top edge to see it", s.hideStatusBar) { v -> save { it.copy(hideStatusBar = v) } },
+                SettingItem.Toggle("Reduce motion", "Turns off launcher animations", s.reducedMotion) { v -> save { it.copy(reducedMotion = v) } }
             )
+
+            SettingsCategory.GESTURES -> GestureType.entries.map { type ->
+                SettingItem.Choice(
+                    type.displayName,
+                    if (type == GestureType.DOUBLE_TAP || type == GestureType.TRIPLE_TAP) "On an empty part of the home screen"
+                    else "Anywhere on the home screen",
+                    GestureAction.entries.map { it.name to it.displayName }, type.actionIn(s.gestures).name
+                ) { v -> save { it.copy(gestures = it.gestures + (type.name to v)) } }
+            } + SettingItem.Toggle(
+                "Allow screen lock",
+                "Lets the Lock action turn the screen off. Android may then ask for your PIN instead of your fingerprint.",
+                actions.isScreenLockAllowed,
+                actions::setScreenLockAllowed
+            )
+
+            SettingsCategory.PROFILES -> DefaultProfiles.ALL_DEFAULT_PROFILES.map { profile ->
+                SettingItem.Action(
+                    profile.name, profile.description, profile.icon, if (profile == state.profile) "Active" else ""
+                ) { actions.switchProfile(profile.id) }
+            }
 
             SettingsCategory.PRIVACY -> listOf(
+                SettingItem.Action("Hidden apps", "View and restore apps you have hidden", onClick = actions::openHiddenApps),
                 SettingItem.Toggle(
-                    key = "biometric_enabled",
-                    title = "Require Biometrics for Hidden Apps",
-                    description = "Enforces fingerprint or PIN verification before accessing private space",
-                    currentValue = preferencesManager.isBiometricEnabled.first(),
-                    onToggle = { scope.launch { preferencesManager.setBiometricEnabled(it) } }
+                    "Lock hidden apps", "Asks for your fingerprint, face or PIN before showing them",
+                    s.lockHiddenApps, actions::setHiddenAppsLock
                 )
             )
 
-            SettingsCategory.ACCESSIBILITY -> listOf(
-                SettingItem.Toggle(
-                    key = "reduced_motion",
-                    title = "Reduced Motion",
-                    description = "Disables spring physics and complex page transitions",
-                    currentValue = preferencesManager.isReducedMotion.first(),
-                    onToggle = { scope.launch { preferencesManager.setReducedMotion(it) } }
-                )
+            SettingsCategory.AUTOMATION -> AutomationRules.decode(s.automationRules).map { rule ->
+                SettingItem.Action(rule.trigger.title, describe(rule)) { actions.editAutomationRule(rule) }
+            } + SettingItem.Action(
+                "Add a rule", "Rules run while the launcher is in memory, and can be a little late if the phone was asleep",
+                onClick = actions::addAutomationRule
             )
 
-            SettingsCategory.DESKTOP -> listOf(
-                SettingItem.Toggle(
-                    key = "desktop_mode",
-                    title = "Enable Desktop Mode Layout",
-                    description = "Activates persistent bottom taskbar and desktop windowing controls",
-                    currentValue = preferencesManager.isDesktopMode.first(),
-                    onToggle = { scope.launch { preferencesManager.setDesktopMode(it) } }
-                )
-            )
-
-            SettingsCategory.DIAGNOSTICS -> listOf(
-                SettingItem.Action(
-                    key = "view_report",
-                    title = "Generate Diagnostic Report",
-                    description = diagnosticRecorder.getMemoryStats(),
-                    onClick = {
-                        diagnosticRecorder.log("INFO", "Diagnostics", "Diagnostic report requested")
-                    }
-                )
+            SettingsCategory.BACKUP -> listOf(
+                SettingItem.Action("Create backup", "Saves layouts, settings, hidden apps and custom names with a passphrase", onClick = actions::createBackup),
+                SettingItem.Action("Restore backup", "Replaces your current setup. Widgets from another phone have to be added again.", onClick = actions::restoreBackup)
             )
 
             SettingsCategory.ABOUT -> listOf(
                 SettingItem.Action(
-                    key = "reset_defaults",
-                    title = "Reset All Launcher Settings to Defaults",
-                    description = "Clears custom preferences and restores factory layout",
-                    onClick = {
-                        scope.launch {
-                            preferencesManager.resetToDefaults()
-                            onResetToDefaults()
-                        }
-                    }
-                )
-            )
-
-            else -> listOf(
+                    "Default launcher",
+                    if (actions.isDefaultLauncher) "This is your default launcher" else "Tap to make this your default launcher",
+                    onClick = actions::chooseDefaultLauncher
+                ),
+                SettingItem.Action("Share diagnostics", "Phone model, recent events and the last crash. Nothing is sent automatically.", onClick = actions::shareDiagnostics),
+                SettingItem.Action("Reset launcher", "Restores default settings and home screen", onClick = actions::confirmResetAll),
+                SettingItem.Action("Version", actions.versionName) {}
+            ) + if (!actions.areWidgetsPaused) emptyList() else listOf(
                 SettingItem.Action(
-                    key = "category_info",
-                    title = category.title,
-                    description = category.summary,
-                    onClick = {}
+                    "Turn widgets back on", "They were paused because the launcher kept crashing at start", onClick = actions::resumeWidgets
                 )
             )
         }
     }
+
+    private fun describe(rule: AutomationRule): String {
+        val action = when (val a = rule.action) {
+            is AutomationAction.SwitchProfile ->
+                "Switch to ${DefaultProfiles.ALL_DEFAULT_PROFILES.firstOrNull { it.id == a.profileId }?.name ?: a.profileId}"
+            is AutomationAction.SetTheme -> "Theme: ${ThemeMode.entries.firstOrNull { it.name == a.mode }?.title ?: a.mode}"
+        }
+        return if (rule.isEnabled) action else "$action (off)"
+    }
+
+    private fun gridItems(s: LauncherSettings, actions: SettingsActions): List<SettingItem> = buildList {
+        add(SettingItem.Slider("Columns", "Icons across each page", 4..7, s.gridColumns) { v -> save { it.copy(gridColumns = v) } })
+        add(SettingItem.Slider("Rows", "Icons down each page", 4..8, s.gridRows) { v -> save { it.copy(gridRows = v) } })
+        add(SettingItem.Slider("Dock icons", "Most icons the dock can hold", 3..7, s.dockColumns) { v -> save { it.copy(dockColumns = v) } })
+        if (s.allowRotation || !actions.canLockRotation) {
+            add(SettingItem.Slider("Landscape columns", "Icons across when turned sideways", 5..10, s.landscapeColumns) { v -> save { it.copy(landscapeColumns = v) } })
+            add(SettingItem.Slider("Landscape rows", "Icons down when turned sideways", 2..6, s.landscapeRows) { v -> save { it.copy(landscapeRows = v) } })
+        }
+    }
+
+    private fun rotationItems(s: LauncherSettings, actions: SettingsActions): List<SettingItem> =
+        if (!actions.canLockRotation) emptyList() else listOf(
+            SettingItem.Toggle("Rotate with the phone", "Landscape has its own arrangement, copied from portrait the first time", s.allowRotation) { v ->
+                save { it.copy(allowRotation = v) }
+            }
+        )
 }

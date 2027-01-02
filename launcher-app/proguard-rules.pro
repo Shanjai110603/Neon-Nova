@@ -1,3 +1,3 @@
-# NextGen Launcher Proguard Rules
--keep class org.nextgen.launcher.** { *; }
--dontwarn org.nextgen.launcher.**
+# Readable crash reports: keep line numbers and hide file names. Use the mapping file to decode them.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile

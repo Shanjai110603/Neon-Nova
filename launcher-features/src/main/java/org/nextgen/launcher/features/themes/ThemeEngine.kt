@@ -2,120 +2,104 @@ package org.nextgen.launcher.features.themes
 
 import android.app.WallpaperManager
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import androidx.core.graphics.ColorUtils
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import org.nextgen.launcher.core.data.PreferencesManager
+import org.nextgen.launcher.features.profiles.ContextualProfile
+import org.nextgen.launcher.features.profiles.DefaultProfiles
 
 /**
- * Advanced theme engine providing Monet dynamic wallpaper extraction,
- * AMOLED black optimization, and custom color token generation.
+ * Turns the chosen theme into concrete colours.
  */
-class ThemeEngine(
-    private val context: Context,
-    private val preferencesManager: PreferencesManager
-) {
-    private val _currentTheme = MutableStateFlow(ThemePresets.AMOLED_STEALTH)
-    val currentTheme: StateFlow<ThemeTokens> = _currentTheme.asStateFlow()
+class ThemeEngine(private val context: Context) {
 
-    private val wallpaperManager: WallpaperManager? =
-        context.getSystemService(Context.WALLPAPER_SERVICE) as? WallpaperManager
-
-    fun applyPreset(preset: ThemeTokens) {
-        _currentTheme.value = preset
-    }
-
-    fun applyCustomAccent(accentColor: Int, isAmoled: Boolean) {
-        val base = if (isAmoled) ThemePresets.AMOLED_STEALTH else ThemePresets.MINIMAL_MONOCHROME
-        val primary = computePrimaryFromAccent(accentColor)
-
-        _currentTheme.value = base.copy(
-            id = "custom_accent_${Integer.toHexString(accentColor)}",
-            name = "Custom Accent",
-            primary = primary,
-            accent = accentColor,
-            isAmoled = isAmoled
-        )
-    }
-
-    /**
-     * Extracts dominant colors from current system wallpaper to synthesize
-     * dynamic Monet tokens.
-     */
-    fun extractWallpaperColors(): ThemeTokens? {
-        return try {
-            val drawable = wallpaperManager?.drawable as? BitmapDrawable ?: return null
-            val bitmap = drawable.bitmap ?: return null
-
-            // Downsample for instant color analysis
-            val sampled = Bitmap.createScaledBitmap(bitmap, 64, 64, false)
-            val dominantColor = calculateDominantColor(sampled)
-
-            val hsl = FloatArray(3)
-            ColorUtils.colorToHSL(dominantColor, hsl)
-
-            // Primary: High saturation, balanced lightness
-            hsl[1] = 0.75f
-            hsl[2] = 0.55f
-            val primary = ColorUtils.HSLToColor(hsl)
-
-            // Accent: Shift hue by 30 degrees for harmonious analog color
-            hsl[0] = (hsl[0] + 30f) % 360f
-            hsl[1] = 0.85f
-            hsl[2] = 0.65f
-            val accent = ColorUtils.HSLToColor(hsl)
-
-            ThemeTokens(
-                id = "dynamic_monet",
-                name = "Dynamic Wallpaper",
-                mode = ThemeMode.DARK,
-                background = Color.parseColor("#0F1115"),
-                surface = Color.parseColor("#171A20"),
-                surfaceVariant = Color.parseColor("#222630"),
-                primary = primary,
-                onPrimary = Color.WHITE,
-                accent = accent,
-                textPrimary = Color.parseColor("#F1F3F7"),
-                textSecondary = Color.parseColor("#98A0B0"),
-                dockBackground = Color.parseColor("#80171A20"),
-                cardBorder = Color.parseColor("#2C3240"),
-                isAmoled = false
-            )
-        } catch (_: Exception) {
-            null
+    /** Profiles other than Personal bring their own theme; Personal uses the user's choice. */
+    fun resolve(modeName: String, profile: ContextualProfile, systemDark: Boolean): ThemeTokens {
+        if (profile != DefaultProfiles.PERSONAL) {
+            return ThemePresets.ALL_PRESETS.first { it.id == profile.themePresetId }
+        }
+        return when (ThemeMode.entries.firstOrNull { it.name == modeName } ?: ThemeMode.WALLPAPER) {
+            ThemeMode.WALLPAPER -> wallpaperTheme(systemDark)
+            ThemeMode.AUTO -> if (systemDark) ThemePresets.MIDNIGHT else ThemePresets.NORDIC_LIGHT
+            ThemeMode.LIGHT -> ThemePresets.NORDIC_LIGHT
+            ThemeMode.DARK -> ThemePresets.MIDNIGHT
+            ThemeMode.AMOLED_BLACK -> ThemePresets.AMOLED_STEALTH
+            ThemeMode.NEON -> ThemePresets.NEON_CYBER
         }
     }
 
-    private fun calculateDominantColor(bitmap: Bitmap): Int {
-        var redSum = 0L
-        var greenSum = 0L
-        var blueSum = 0L
-        val pixelCount = bitmap.width * bitmap.height
+    private fun wallpaperTheme(dark: Boolean): ThemeTokens {
+        val base = if (dark) ThemePresets.MIDNIGHT else ThemePresets.NORDIC_LIGHT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            fun color(id: Int) = context.getColor(id)
+            return if (dark) {
+                tokens(
+                    false, color(android.R.color.system_neutral1_900), color(android.R.color.system_neutral1_800),
+                    color(android.R.color.system_neutral2_700), color(android.R.color.system_accent1_200),
+                    color(android.R.color.system_accent1_800), color(android.R.color.system_accent3_200),
+                    color(android.R.color.system_neutral1_50), color(android.R.color.system_neutral2_300)
+                )
+            } else {
+                tokens(
+                    true, color(android.R.color.system_neutral1_50), color(android.R.color.system_neutral1_10),
+                    color(android.R.color.system_neutral2_100), color(android.R.color.system_accent1_600),
+                    color(android.R.color.system_accent1_0), color(android.R.color.system_accent3_600),
+                    color(android.R.color.system_neutral1_900), color(android.R.color.system_neutral2_700)
+                )
+            }
+        }
+        val seed = wallpaperSeed() ?: return base
+        return fromSeed(seed, dark)
+    }
 
-        for (x in 0 until bitmap.width) {
-            for (y in 0 until bitmap.height) {
-                val color = bitmap.getPixel(x, y)
-                redSum += Color.red(color)
-                greenSum += Color.green(color)
-                blueSum += Color.blue(color)
+    private fun wallpaperSeed(): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return null
+        return try {
+            WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb()
+        } catch (_: Exception) {
+            null // some vendors throw for live wallpapers
+        }
+    }
+
+    companion object {
+        /** Builds a readable palette around one wallpaper colour. */
+        fun fromSeed(seed: Int, dark: Boolean): ThemeTokens {
+            val hsl = FloatArray(3).also { ColorUtils.colorToHSL(seed, it) }
+            val hue = hsl[0]
+            val vivid = hsl[1].coerceAtMost(0.7f)
+            fun tone(saturation: Float, lightness: Float, h: Float = hue) =
+                ColorUtils.HSLToColor(floatArrayOf(h % 360f, saturation, lightness))
+            val muted = vivid * 0.25f
+            return if (dark) {
+                tokens(
+                    false, tone(muted, 0.08f), tone(muted, 0.12f), tone(muted, 0.19f), tone(vivid, 0.75f),
+                    tone(vivid, 0.15f), tone(vivid, 0.75f, hue + 40f), tone(muted, 0.95f), tone(muted, 0.72f)
+                )
+            } else {
+                tokens(
+                    true, tone(muted, 0.96f), tone(muted, 0.99f), tone(muted, 0.90f), tone(vivid, 0.35f),
+                    Color.WHITE, tone(vivid, 0.35f, hue + 40f), tone(muted, 0.10f), tone(muted, 0.35f)
+                )
             }
         }
 
-        return Color.rgb(
-            (redSum / pixelCount).toInt(),
-            (greenSum / pixelCount).toInt(),
-            (blueSum / pixelCount).toInt()
+        private fun tokens(
+            light: Boolean, background: Int, surface: Int, surfaceVariant: Int, primary: Int,
+            onPrimary: Int, accent: Int, text: Int, textSecondary: Int
+        ) = ThemeTokens(
+            id = "wallpaper",
+            name = "Wallpaper",
+            isLight = light,
+            background = background,
+            surface = surface,
+            surfaceVariant = surfaceVariant,
+            primary = primary,
+            onPrimary = onPrimary,
+            accent = accent,
+            textPrimary = text,
+            textSecondary = textSecondary,
+            dockBackground = ColorUtils.setAlphaComponent(surface, 0x70),
+            cardBorder = ColorUtils.setAlphaComponent(text, 0x22)
         )
-    }
-
-    private fun computePrimaryFromAccent(accent: Int): Int {
-        val hsl = FloatArray(3)
-        ColorUtils.colorToHSL(accent, hsl)
-        hsl[2] = (hsl[2] * 0.85f).coerceIn(0.3f, 0.7f)
-        return ColorUtils.HSLToColor(hsl)
     }
 }

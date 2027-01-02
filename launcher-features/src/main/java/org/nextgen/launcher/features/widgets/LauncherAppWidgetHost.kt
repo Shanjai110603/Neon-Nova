@@ -5,34 +5,45 @@ import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.view.MotionEvent
-import android.view.View
+import android.view.ViewConfiguration
+import kotlin.math.abs
 
 /**
- * Custom AppWidgetHostView preventing native widgets from swallowing launcher drag gestures.
+ * Host view that still reports long presses when the widget's own children handle touches.
  */
 class LauncherAppWidgetHostView(context: Context) : AppWidgetHostView(context) {
 
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
-    private var longClickDispatched = false
+    private var longPressed = false
 
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+    private val longPress = Runnable {
+        longPressed = isAttachedToWindow && performLongClick()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
                 downY = ev.y
-                longClickDispatched = false
+                longPressed = false
+                postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
             }
-            MotionEvent.ACTION_MOVE -> {
-                val dx = Math.abs(ev.x - downX)
-                val dy = Math.abs(ev.y - downY)
-                if (dx > 40 || dy > 40) {
-                    // Let parent handle horizontal/vertical paging
-                    return false
-                }
-            }
+            MotionEvent.ACTION_MOVE ->
+                if (abs(ev.x - downX) > touchSlop || abs(ev.y - downY) > touchSlop) removeCallbacks(longPress)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> removeCallbacks(longPress)
         }
-        return super.onInterceptTouchEvent(ev)
+        super.dispatchTouchEvent(ev)
+        // Keep receiving the gesture even if no child wants it, or the long press could never be cancelled.
+        return true
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = longPressed
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(longPress)
+        super.onDetachedFromWindow()
     }
 }
 
@@ -52,7 +63,5 @@ class LauncherAppWidgetHost(
         context: Context,
         appWidgetId: Int,
         appWidget: AppWidgetProviderInfo?
-    ): AppWidgetHostView {
-        return LauncherAppWidgetHostView(context)
-    }
+    ): AppWidgetHostView = LauncherAppWidgetHostView(context)
 }
