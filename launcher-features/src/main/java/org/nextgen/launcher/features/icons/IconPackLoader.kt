@@ -39,8 +39,12 @@ class IconPack(val packageName: String, private val resources: android.content.r
 
     private val drawables: Map<String, String> by lazy(::readIndex)
 
-    fun iconFor(packageName: String, activityName: String): Drawable? {
-        val name = drawables["$packageName/$activityName"] ?: return null
+    /** Every picture listed in the index, for choosing one by hand. */
+    fun allNames(): List<String> = drawables.values.distinct().sorted()
+
+    fun iconFor(packageName: String, activityName: String): Drawable? = drawables["$packageName/$activityName"]?.let(::named)
+
+    fun named(name: String): Drawable? {
         return try {
             @Suppress("DiscouragedApi") // packs are only addressable by name
             val id = resources.getIdentifier(name, "drawable", this.packageName)

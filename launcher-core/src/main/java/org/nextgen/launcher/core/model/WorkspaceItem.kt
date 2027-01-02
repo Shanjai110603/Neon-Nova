@@ -61,7 +61,9 @@ sealed class WorkspaceItem {
         val title: String,
         val items: List<AppIcon> = emptyList(),
         val isLocked: Boolean = false,
-        val customColor: Int? = null
+        val customColor: Int? = null,
+        /** Tapping starts the first app, and swiping up opens the folder. */
+        val opensFirstApp: Boolean = false
     ) : WorkspaceItem()
 
     data class Widget(

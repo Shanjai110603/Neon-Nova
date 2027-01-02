@@ -49,6 +49,9 @@ interface AppRepository {
     fun setAppHidden(app: AppInfo, hidden: Boolean)
     fun setCustomLabel(app: AppInfo, customLabel: String?)
 
+    /** [key] as understood by the icon engine; null for the app's own icon. */
+    fun setCustomIcon(app: AppInfo, key: String?)
+
     /** True unless the package is known to be gone; paused or locked profiles count as installed. */
     fun isInstalled(packageName: String, userSerial: Long): Boolean
 
@@ -136,6 +139,7 @@ class DefaultAppRepository(
                     activityName = activity.name,
                     label = activity.label?.toString() ?: info.packageName,
                     customLabel = store.label(id),
+                    customIconKey = store.icon(id),
                     icon = try { activity.getIcon(0) } catch (_: Exception) { null },
                     isSystemApp = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
                     isWorkProfile = serial != ownerSerial,
@@ -205,6 +209,11 @@ class DefaultAppRepository(
     override fun setCustomLabel(app: AppInfo, customLabel: String?) {
         store.setLabel(app.id, customLabel)
         updateApp(app.id) { it.copy(customLabel = store.label(app.id)) }
+    }
+
+    override fun setCustomIcon(app: AppInfo, key: String?) {
+        store.setIcon(app.id, key)
+        updateApp(app.id) { it.copy(customIconKey = key) }
     }
 
     override fun isInstalled(packageName: String, userSerial: Long): Boolean {

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:width="56dp" android:height="56dp">
+        <shape>
+            <solid android:color="#FF3A4A7A" />
+            <corners android:radius="14dp" />
+        </shape>
+    </item>
+    <item android:width="32dp" android:height="32dp" android:drawable="@drawable/glyph_clock" android:gravity="center" />
+</layer-list>

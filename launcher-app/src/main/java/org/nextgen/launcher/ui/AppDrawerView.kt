@@ -15,10 +15,11 @@ import android.widget.LinearLayout
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import kotlin.math.abs
-import org.nextgen.launcher.core.model.AppCategory
 import org.nextgen.launcher.core.model.AppInfo
+import org.nextgen.launcher.features.appdrawer.CustomTabs
 import org.nextgen.launcher.features.appdrawer.DrawerController
 import org.nextgen.launcher.features.appdrawer.DrawerSort
+import org.nextgen.launcher.features.appdrawer.DrawerTab
 import org.nextgen.launcher.features.appdrawer.DrawerViewMode
 import org.nextgen.launcher.features.icons.IconEngine
 import org.nextgen.launcher.features.settings.LauncherUiState
@@ -54,7 +55,8 @@ class AppDrawerView(
     }
 
     private var allApps: List<AppInfo> = emptyList()
-    private var category = AppCategory.ALL
+    private var selected: DrawerTab = DrawerTab.ALL
+    private var tabList: List<DrawerTab> = listOf(DrawerTab.ALL)
     /** Set by choosing a letter, which only makes sense in name order. */
     private var isByLetter = false
     private var downY = 0f
@@ -89,13 +91,13 @@ class AppDrawerView(
 
     fun submitApps(apps: List<AppInfo>) {
         allApps = apps
-        if (category !in DrawerController.categoriesIn(apps)) category = AppCategory.ALL
         buildTabs()
         refresh()
     }
 
     override fun applyState(state: LauncherUiState) {
         super.applyState(state)
+        setBackgroundColor(state.theme.background.withAlpha(state.settings.drawerOpacity * 255 / 100))
         searchField.applyTheme(state.theme)
         emptyText.setTextColor(state.theme.textSecondary)
         alphabet.setTextColor(state.theme.textSecondary)
@@ -109,29 +111,38 @@ class AppDrawerView(
 
     private fun buildTabs() {
         val theme = ui.theme
+        tabList = DrawerController.tabsFor(allApps, CustomTabs.decode(ui.settings.drawerTabs), ui.settings.drawerCategories)
+        if (selected !in tabList) selected = DrawerTab.ALL
         tabs.removeAllViews()
-        for (tab in DrawerController.categoriesIn(allApps)) {
-            val selected = tab == category
-            tabs.addView(context.text(14f, bold = selected).apply {
-                text = tab.displayName
+        tabScroller.visibility = if (tabList.size > 1) VISIBLE else GONE
+        for (tab in tabList) {
+            val isCurrent = tab == selected
+            tabs.addView(context.text(14f, bold = isCurrent).apply {
+                text = tab.title
                 gravity = Gravity.CENTER
                 minHeight = dp(48)
                 setPadding(dp(16), 0, dp(16), 0)
-                setTextColor(if (selected) theme.primary else theme.textSecondary)
+                setTextColor(if (isCurrent) theme.primary else theme.textSecondary)
                 background = ripple(theme, radiusPx = dp(24))
-                isSelected = selected
-                setOnClickListener {
-                    category = tab
-                    buildTabs()
-                    refresh(scrollToTop = true)
-                }
+                isSelected = isCurrent
+                setOnClickListener { select(tab) }
             })
         }
     }
 
+    fun select(tab: DrawerTab) {
+        selected = tab
+        buildTabs()
+        refresh(scrollToTop = true)
+        val index = tabList.indexOf(tab)
+        tabScroller.post { tabs.getChildAt(index)?.let { tabScroller.smoothScrollTo(it.left - dp(48), 0) } }
+    }
+
+    val selectedTitle: String get() = selected.title
+
     private fun refresh(scrollToTop: Boolean = false) {
         val sort = if (isByLetter) DrawerSort.NAME else DrawerSort.of(ui.settings.drawerSort)
-        adapter.submit(DrawerController.sort(DrawerController.filter(allApps, category, searchField.text.toString()), sort))
+        adapter.submit(DrawerController.sort(DrawerController.filter(allApps, selected, searchField.text.toString()), sort))
         emptyText.visibility = if (adapter.apps.isEmpty()) VISIBLE else GONE
         alphabet.letters = DrawerController.alphabetIndex(adapter.apps).keys.sorted()
         if (scrollToTop) list.scrollToPosition(0)
@@ -140,7 +151,7 @@ class AppDrawerView(
     override fun onClosed() {
         searchField.text.clear()
         searchField.clearFocus()
-        category = AppCategory.ALL
+        selected = DrawerTab.ALL
         isByLetter = false
         buildTabs()
         refresh(scrollToTop = true)
@@ -148,20 +159,32 @@ class AppDrawerView(
 
     override fun onBack() = if (searchField.text.isNotEmpty()) searchField.text.clear() else close()
 
-    /** Pulling down while already at the top closes the drawer. */
+    /** Swiping sideways changes tab. Pulling down while already at the top closes the drawer. */
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             downX = ev.x
             downY = ev.y
-        } else if (ev.actionMasked == MotionEvent.ACTION_MOVE && !list.canScrollVertically(-1)) {
+        } else if (ev.actionMasked == MotionEvent.ACTION_MOVE) {
+            val dx = ev.x - downX
             val dy = ev.y - downY
             val onStrip = downX > width - paddingRight - alphabet.width
-            if (!onStrip && dy > 4 * ViewConfiguration.get(context).scaledTouchSlop && dy > 2 * abs(ev.x - downX)) {
+            val step = 4 * ViewConfiguration.get(context).scaledTouchSlop
+            val onList = downY > paddingTop + tabScroller.bottom
+            if (!onStrip && onList && abs(dx) > step && abs(dx) > 2 * abs(dy)) {
+                tabList.getOrNull(tabList.indexOf(selected) + if (dx < 0) 1 else -1)?.let(::select)
+                return true
+            }
+            if (!list.canScrollVertically(-1) && !onStrip && dy > 4 * ViewConfiguration.get(context).scaledTouchSlop && dy > 2 * abs(ev.x - downX)) {
                 close()
                 return true
             }
         }
         return false
+    }
+
+    private fun notificationText(app: AppInfo): String {
+        val count = ui.notificationsFor(app.packageName, app.userSerial)
+        return if (count == 0) "" else if (ui.settings.notificationCounts) count.toString() else "New"
     }
 
     private inner class AppsAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
@@ -190,7 +213,7 @@ class AppDrawerView(
             val app = apps[position]
             val visual = when (val view = holder.itemView) {
                 is RowView -> {
-                    view.bind(ui.theme, app.displayLabel, trailingText = if (app.isHidden) "Hidden" else if (ui.hasDot(app.packageName, app.userSerial)) "●" else "")
+                    view.bind(ui.theme, app.displayLabel, trailingText = if (app.isHidden) "Hidden" else notificationText(app))
                     view.icon.visibility = VISIBLE
                     view.icon.scaleType = ImageView.ScaleType.FIT_CENTER
                     icons.loadInto(view.icon, app, ui.iconStyle, dp(40))

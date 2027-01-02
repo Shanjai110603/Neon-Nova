@@ -2,6 +2,7 @@ package org.nextgen.launcher.features.icons
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrixColorFilter
@@ -15,6 +16,7 @@ import android.os.Build
 import android.util.LruCache
 import android.widget.ImageView
 import androidx.core.content.ContextCompat
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +38,7 @@ class IconEngine(
     private val scope: CoroutineScope,
     private val renderDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) {
-    private data class Key(val appId: String, val source: Int, val style: IconStyle, val size: Int, val pack: String?)
+    private data class Key(val appId: String, val source: Int, val style: IconStyle, val size: Int, val pack: String?, val custom: String?)
 
     private val packs = IconPackLoader(context)
 
@@ -59,7 +61,7 @@ class IconEngine(
     fun loadInto(view: ImageView, app: AppInfo, style: IconStyle, sizePx: Int) {
         // The source drawable changes whenever an app update reloads the catalog, which refreshes the entry.
         val activePack = pack
-        val key = Key(app.id, System.identityHashCode(app.icon), style, sizePx, activePack?.packageName)
+        val key = Key(app.id, System.identityHashCode(app.icon), style, sizePx, activePack?.packageName, app.customIconKey)
         view.clearColorFilter()
         view.tag = key
         cache.get(key)?.let {
@@ -75,6 +77,9 @@ class IconEngine(
     }
 
     private fun render(app: AppInfo, style: IconStyle, sizePx: Int, pack: IconPack?): Bitmap {
+        app.customIconKey?.let(CustomIcon::decode)?.let { custom ->
+            drawCustom(custom, style, sizePx)?.let { return withWorkBadge(it, app, sizePx) }
+        }
         // Pack artwork already has its intended outline, so it is not cut to the chosen shape.
         pack?.iconFor(app.packageName, app.activityName)?.let { packIcon ->
             val plain = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
@@ -88,6 +93,34 @@ class IconEngine(
             else drawThemed(app, drawable, style.shape, style.tint, sizePx)
         }
         return withWorkBadge(shaped, app, sizePx)
+    }
+
+    /** Returns null when the picture is gone, e.g. because its pack was uninstalled. */
+    private fun drawCustom(custom: CustomIcon, style: IconStyle, size: Int): Bitmap? = when (custom) {
+        is CustomIcon.Pack -> openPack(custom.packageName)?.named(custom.drawable)?.let { picture ->
+            Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { picture.drawOn(Canvas(it), 0, size) }
+        }
+        is CustomIcon.Image -> BitmapFactory.decodeFile(CustomIcon.file(context, custom).path)
+            ?.let { drawShaped(BitmapDrawable(context.resources, it), style.shape, size) }
+        is CustomIcon.Symbol -> AppGlyphs.named(custom.name)?.let { glyph ->
+            val tint = style.tint ?: IconTint(Color.WHITE, 0xFF3A4A7A.toInt())
+            drawGlyph(ContextCompat.getDrawable(context, glyph)!!, style.shape, tint, size)
+        }
+    }
+
+    private val openedPacks = ConcurrentHashMap<String, IconPack>()
+
+    fun openPack(packageName: String): IconPack? =
+        openedPacks[packageName] ?: packs.open(packageName)?.also { openedPacks[packageName] = it }
+
+    private fun drawGlyph(glyph: Drawable, shape: IconShape, tint: IconTint, size: Int): Bitmap {
+        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        canvas.drawPath(
+            ShapeUtils.createShapePath(shape, size.toFloat(), size.toFloat()), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint.plate }
+        )
+        glyph.mutate().apply { setTint(tint.symbol) }.drawOn(canvas, size / 4, size - size / 4)
+        return output
     }
 
     private fun withWorkBadge(shaped: Bitmap, app: AppInfo, sizePx: Int): Bitmap {

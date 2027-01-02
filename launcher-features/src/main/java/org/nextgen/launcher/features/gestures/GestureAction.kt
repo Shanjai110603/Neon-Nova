@@ -11,7 +11,14 @@ enum class GestureAction(val displayName: String) {
     LOCK_DEVICE("Lock screen"),
     ACTIVATE_NEXT_PROFILE("Next profile"),
     TOGGLE_FLASHLIGHT("Toggle flashlight"),
-    OPEN_SETTINGS("Open launcher settings")
+    OPEN_SETTINGS("Open launcher settings"),
+    DEFAULT_PAGE("Go to the default page"),
+    ADD_WIDGET("Add a widget"),
+    CHANGE_WALLPAPER("Change wallpaper"),
+    TOGGLE_DARK_THEME("Switch light and dark theme"),
+    OPEN_VOLUME("Show volume"),
+    OPEN_ASSISTANT("Open assistant"),
+    OPEN_HIDDEN_APPS("Open hidden apps")
 }
 
 /** Assignable home-screen gestures. Horizontal swipes always change page. */
@@ -23,7 +30,12 @@ enum class GestureType(val displayName: String, val defaultAction: GestureAction
     DOUBLE_TAP("Double tap", GestureAction.OPEN_COMMAND_PALETTE),
     TRIPLE_TAP("Triple tap", GestureAction.NONE),
     PINCH_IN("Pinch in", GestureAction.OPEN_SETTINGS),
-    PINCH_OUT("Pinch out", GestureAction.NONE);
+    PINCH_OUT("Pinch out", GestureAction.NONE),
+    HOME_BUTTON("Home button", GestureAction.NONE);
+
+    /** What this gesture does, which can also be opening an app. */
+    fun targetIn(assignments: Map<String, String>): SwipeAction =
+        (SwipeAction.decode(assignments[name]) as? SwipeAction.OpenApp) ?: SwipeAction.Run(actionIn(assignments))
 
     fun actionIn(assignments: Map<String, String>): GestureAction =
         assignments[name]?.let { saved -> GestureAction.entries.firstOrNull { it.name == saved } } ?: defaultAction

@@ -1,5 +1,23 @@
 package org.nextgen.launcher
 
+import org.nextgen.launcher.ui.IconPickerView
+import org.nextgen.launcher.features.icons.CustomIcon
+import org.nextgen.launcher.features.icons.AppGlyphs
+import org.nextgen.launcher.features.gestures.glyph
+import org.nextgen.launcher.features.appdrawer.CustomTabs
+import org.nextgen.launcher.features.appdrawer.CustomTab
+import org.nextgen.launcher.core.model.ItemPosition
+import org.nextgen.launcher.core.data.LauncherSettings
+import java.util.UUID
+import androidx.core.content.ContextCompat
+import androidx.activity.result.PickVisualMediaRequest
+import android.net.Uri
+import android.media.AudioManager
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.Color
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityOptions
@@ -135,6 +153,8 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         private set
     lateinit var widgetPicker: WidgetPickerView
         private set
+    lateinit var iconPicker: IconPickerView
+        private set
     private lateinit var pageIndicator: PageIndicatorView
     private lateinit var searchBar: LinearLayout
     private lateinit var taskbar: View
@@ -145,7 +165,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     private lateinit var gestureDispatcher: GestureDispatcher
 
     /** Bottom to top. */
-    private val overlays: List<OverlayView> by lazy { listOf(drawer, folder, search, palette, settings, hiddenApps, widgetPicker) }
+    private val overlays: List<OverlayView> by lazy { listOf(drawer, folder, search, palette, settings, hiddenApps, widgetPicker, iconPicker) }
 
     private var ui = LauncherUiState()
     private var content = HomeContent()
@@ -164,6 +184,12 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     private val bindWidget = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) configureWidget() else discardPendingWidget()
     }
+    /** True from leaving the home screen until it is in front again. */
+    private var isReturning = false
+
+    /** App waiting for a photo to be picked as its icon. */
+    private var pendingIconApp: String? = null
+    private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) usePhoto(uri) }
     private val systemScreen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { settings.render() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -173,6 +199,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         pendingWidgetId = savedInstanceState?.getInt(KEY_PENDING_WIDGET, AppWidgetManager.INVALID_APPWIDGET_ID)
             ?: AppWidgetManager.INVALID_APPWIDGET_ID
 
+        pendingIconApp = savedInstanceState?.getString(KEY_PENDING_ICON)
         buildViews()
         observeState()
         onBackPressedDispatcher.addCallback(this) { goBack() } // home is the root, so Back never leaves it
@@ -197,6 +224,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(KEY_PENDING_WIDGET, pendingWidgetId)
+        outState.putString(KEY_PENDING_ICON, pendingIconApp)
     }
 
     // region Views
@@ -205,12 +233,12 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         gestureDispatcher = GestureDispatcher(app.platformBridge, this)
         val recognizer = GestureRecognizer(
             this,
-            waitForTripleTap = { GestureType.TRIPLE_TAP.actionIn(ui.settings.gestures) != GestureAction.NONE },
+            waitForTripleTap = { GestureType.TRIPLE_TAP.targetIn(ui.settings.gestures) != SwipeAction.Run(GestureAction.NONE) },
             onGestureDetected = ::onGesture
         )
         itemViews = HomeItemViews(
             this, app.iconEngine, app.widgetManager,
-            shortcutIcon = { app.appRepository.getShortcutIcon(it.packageName, it.shortcutId, it.userSerial) },
+            shortcutIcon = ::iconFor,
             widgetsPaused = app.crashGuard.widgetsPaused,
             onClick = ::onItemClick, onLongClick = ::onItemLongClick
         )
@@ -260,6 +288,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
             ))
         }
         widgetPicker = WidgetPickerView(this, ::loadWidgetPreview, ::addWidget)
+        iconPicker = IconPickerView(this, ::loadPicture)
         resizeFrame = WidgetResizeView(this)
         undoBar = buildUndoBar()
 
@@ -312,6 +341,10 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         for (view in listOf<View>(workspace, dock, pageIndicator)) view.visibility = if (isList) View.GONE else View.VISIBLE
         val hasSearch = ui.settings.showSearchBar
         searchBar.visibility = if (hasSearch) View.VISIBLE else View.GONE
+        // A taskbar without its icons would be an empty bar, so large screens always show them.
+        val hasDock = ui.settings.showDock || isTaskbar
+        if (!hasDock) dock.visibility = View.GONE
+        if (!ui.settings.showPageDots) pageIndicator.visibility = View.GONE
         favourites.visibility = if (isList) View.VISIBLE else View.GONE
         for (view in listOf(taskbar, taskbarClock)) view.visibility = if (isTaskbar) View.VISIBLE else View.GONE
 
@@ -328,7 +361,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
             searchBar.place(bars.left + side, 0, bars.right + side, bottom)
             if (hasSearch) bottom += dp(SEARCH_DP) + dp(8)
             dock.place(bars.left + side, 0, bars.right + side, bottom)
-            if (!isList) bottom += dp(DOCK_DP) + dp(2)
+            if (!isList && hasDock) bottom += dp(DOCK_DP) + dp(2)
         }
         pageIndicator.place(0, 0, 0, bottom)
         undoBar.place(0, 0, 0, bottom, width = WRAP_CONTENT)
@@ -498,14 +531,44 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         when (item) {
             is WorkspaceItem.AppIcon -> launch(content.appFor(item))
             is WorkspaceItem.Folder -> {
-                folder.bind(item, content)
-                folder.open()
+                val first = item.items.firstOrNull()
+                if (item.opensFirstApp && first != null) launch(content.appFor(first)) else openFolder(item)
             }
             is WorkspaceItem.Shortcut ->
-                if (!app.appRepository.launchShortcut(item.packageName, item.shortcutId, item.userSerial)) {
+                if (item.packageName == packageName) {
+                    (SwipeAction.decode(item.shortcutId) as? SwipeAction.Run)?.let { gestureDispatcher.dispatchAction(it.action) }
+                } else if (!app.appRepository.launchShortcut(item.packageName, item.shortcutId, item.userSerial)) {
                     toast("${item.label} isn't available right now")
                 }
             is WorkspaceItem.Widget -> Unit
+        }
+    }
+
+    private fun openFolder(item: WorkspaceItem.Folder) {
+        folder.bind(item, content)
+        folder.open()
+    }
+
+    private val actionIcons = mutableMapOf<GestureAction, Drawable>()
+
+    private fun iconFor(item: WorkspaceItem.Shortcut): Drawable? {
+        if (item.packageName != packageName) return app.appRepository.getShortcutIcon(item.packageName, item.shortcutId, item.userSerial)
+        val action = (SwipeAction.decode(item.shortcutId) as? SwipeAction.Run)?.action ?: return null
+        return actionIcons.getOrPut(action) {
+            val glyph = ContextCompat.getDrawable(this, action.glyph)!!.mutate().apply { setTint(Color.WHITE) }
+            AdaptiveIconDrawable(ColorDrawable(ACTION_PLATE), InsetDrawable(glyph, 0.32f))
+        }
+    }
+
+    private fun chooseLauncherAction() {
+        val actions = GestureAction.entries - GestureAction.NONE
+        choose("Add a launcher action", actions.map { it.displayName }) { which ->
+            val action = actions[which]
+            addToHome(
+                WorkspaceItem.Shortcut(
+                    UUID.randomUUID().toString(), ItemPosition(0, 0, 0), packageName, SwipeAction.Run(action).encode(), action.displayName
+                )
+            )
         }
     }
 
@@ -516,6 +579,13 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         val locked = ui.settings.layoutLocked
         val entries = buildList {
             if (item is WorkspaceItem.AppIcon) addAll(appEntries(content.appFor(item)))
+            if (item is WorkspaceItem.Folder) {
+                add(MenuEntry(R.drawable.ic_open, "Open folder") { openFolder(item) })
+                if (!locked) add(MenuEntry(R.drawable.ic_swipe, if (item.opensFirstApp) "Tap opens the folder" else "Tap opens the first app") {
+                    layouts.updateItem(item.copy(opensFirstApp = !item.opensFirstApp))
+                    if (!item.opensFirstApp) toast("Swipe up on it to open the folder")
+                })
+            }
             if (item is WorkspaceItem.Widget && !locked) add(MenuEntry(R.drawable.ic_resize, "Resize") { resize(item) })
             // Apps inside a folder can't be swiped on their own.
             if (item is WorkspaceItem.AppIcon && !locked && layouts.state.value.find(item.id) != null) {
@@ -545,6 +615,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         }
         add(MenuEntry(R.drawable.ic_info, "App info") { app.appRepository.openAppInfo(this@LauncherActivity, target) })
         add(MenuEntry(R.drawable.ic_edit, "Rename") { renameApp(target) })
+        add(MenuEntry(R.drawable.ic_wallpaper, "Change icon") { chooseIcon(target) })
         if (target.isHidden) {
             add(MenuEntry(R.drawable.ic_show, "Unhide") { app.appRepository.setAppHidden(target, false) })
         } else {
@@ -557,6 +628,57 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
             add(MenuEntry(R.drawable.ic_delete, "Uninstall") {
                 if (!app.appRepository.requestUninstall(this@LauncherActivity, target)) toast("Can't uninstall this app")
             })
+        }
+    }
+
+    private fun chooseIcon(target: AppInfo) {
+        val packs = iconPacks
+        val titles = listOf("The app's own icon", "A symbol", "A photo") + packs.map { "From ${it.second}" }
+        choose("Icon for ${target.displayLabel}", titles) { which ->
+            when (which) {
+                0 -> setIcon(target.id, null)
+                1 -> iconPicker.show(AppGlyphs.all.keys.map { IconPickerView.Choice(it, CustomIcon.Symbol(it)) }) { setIcon(target.id, it) }
+                2 -> {
+                    pendingIconApp = target.id
+                    pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
+                else -> lifecycleScope.launch {
+                    val pack = packs[which - 3].first
+                    val names = withContext(Dispatchers.IO) { app.iconEngine.openPack(pack)?.allNames().orEmpty() }
+                    if (names.isEmpty()) toast("This pack has no icons to choose from")
+                    else iconPicker.show(names.map { IconPickerView.Choice(it, CustomIcon.Pack(pack, it)) }) { setIcon(target.id, it) }
+                }
+            }
+        }
+    }
+
+    private fun setIcon(appId: String, icon: CustomIcon?) {
+        val target = (app.appRepository.appsFlow.value + app.appRepository.hiddenAppsFlow.value).firstOrNull { it.id == appId } ?: return
+        (target.customIconKey?.let(CustomIcon::decode) as? CustomIcon.Image)?.let { CustomIcon.file(this, it).delete() }
+        app.appRepository.setCustomIcon(target, icon?.encode())
+    }
+
+    private fun usePhoto(uri: Uri) {
+        val appId = pendingIconApp ?: return
+        pendingIconApp = null
+        lifecycleScope.launch {
+            val image = withContext(Dispatchers.IO) { IconPhotos.save(this@LauncherActivity, uri) }
+            if (image == null) toast("This picture can't be used") else setIcon(appId, image)
+        }
+    }
+
+    private fun loadPicture(icon: CustomIcon, view: ImageView) {
+        view.tag = icon
+        view.setImageDrawable(null)
+        lifecycleScope.launch {
+            val picture = withContext(Dispatchers.IO) {
+                when (icon) {
+                    is CustomIcon.Pack -> app.iconEngine.openPack(icon.packageName)?.named(icon.drawable)
+                    is CustomIcon.Symbol -> AppGlyphs.named(icon.name)?.let { ContextCompat.getDrawable(this@LauncherActivity, it) }
+                    is CustomIcon.Image -> null
+                }
+            }
+            if (view.tag == icon) view.setImageDrawable(picture)
         }
     }
 
@@ -661,6 +783,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
             if (!locked && !isList) {
                 add(MenuEntry(R.drawable.ic_widgets, "Widgets", ::openWidgetPicker))
                 add(MenuEntry(R.drawable.ic_folder, "Suggest folders", ::suggestFolders))
+                add(MenuEntry(R.drawable.ic_command, "Launcher action", ::chooseLauncherAction))
             }
             add(MenuEntry(R.drawable.ic_wallpaper, "Wallpaper", ::chooseWallpaper))
             add(MenuEntry(R.drawable.ic_settings, "Launcher settings", ::onOpenSettings))
@@ -669,6 +792,9 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
                     layouts.addPage()
                     workspace.snapToPage(workspace.pageCount - 1)
                 })
+            }
+            if (!isList && page != defaultPage) {
+                add(MenuEntry(R.drawable.ic_open, "Make this the default page") { updateSettings { it.copy(defaultPage = page) } })
             }
             if (!locked && !isList && layouts.state.value.pageCount > 1) {
                 add(MenuEntry(R.drawable.ic_remove, "Remove this page") { if (layouts.removePage(page)) showUndo() })
@@ -830,12 +956,13 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     // region Gestures, commands and settings
 
     private fun onGesture(type: GestureType) {
-        val swipe = if (type == GestureType.SWIPE_UP) SwipeAction.decode((dragLayer.touchedItem as? WorkspaceItem.AppIcon)?.swipeUp) else null
-        when (swipe) {
-            null -> gestureDispatcher.dispatchAction(type.actionIn(ui.settings.gestures))
-            is SwipeAction.Run -> gestureDispatcher.dispatchAction(swipe.action)
+        val touched = dragLayer.touchedItem
+        if (type == GestureType.SWIPE_UP && touched is WorkspaceItem.Folder && touched.opensFirstApp) return openFolder(touched)
+        val swipe = if (type == GestureType.SWIPE_UP) SwipeAction.decode((touched as? WorkspaceItem.AppIcon)?.swipeUp) else null
+        when (val target = swipe ?: type.targetIn(ui.settings.gestures)) {
+            is SwipeAction.Run -> gestureDispatcher.dispatchAction(target.action)
             is SwipeAction.OpenApp ->
-                app.visibleApps().firstOrNull { it.id == swipe.appId }?.let(::launch) ?: toast("That app isn't available right now")
+                app.visibleApps().firstOrNull { it.id == target.appId }?.let(::launch) ?: toast("That app isn't available right now")
         }
     }
 
@@ -850,6 +977,80 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
 
     override fun openLauncherSettings() = openOnly(settings)
     override fun onSwitchProfile() = switchProfile(app.profileManager.nextProfile().id)
+    override fun onLauncherAction(action: GestureAction) {
+        when (action) {
+            GestureAction.DEFAULT_PAGE -> workspace.snapToPage(defaultPage)
+            GestureAction.ADD_WIDGET -> if (ui.isListHome || ui.settings.layoutLocked) toast("Widgets can't be added here") else openWidgetPicker()
+            GestureAction.CHANGE_WALLPAPER -> chooseWallpaper()
+            GestureAction.TOGGLE_DARK_THEME -> setThemeMode(if (ui.theme.isLight) ThemeMode.DARK.name else ThemeMode.LIGHT.name)
+            GestureAction.OPEN_VOLUME ->
+                getSystemService(AudioManager::class.java).adjustSuggestedStreamVolume(
+                    AudioManager.ADJUST_SAME, AudioManager.STREAM_MUSIC, AudioManager.FLAG_SHOW_UI
+                )
+            GestureAction.OPEN_ASSISTANT -> openSystemScreen(Intent(Intent.ACTION_VOICE_COMMAND))
+            GestureAction.OPEN_HIDDEN_APPS -> openHiddenApps()
+            else -> Unit // handled by the dispatcher
+        }
+    }
+
+    private val defaultPage: Int get() = ui.settings.defaultPage.coerceIn(0, (workspace.pageCount - 1).coerceAtLeast(0))
+
+    private fun updateSettings(change: (LauncherSettings) -> LauncherSettings) {
+        lifecycleScope.launch { app.preferencesManager.update(change) }
+    }
+
+    override fun appLabel(appId: String): String =
+        app.visibleApps().firstOrNull { it.id == appId }?.displayLabel ?: "an app that isn't available"
+
+    override fun chooseGestureApp(type: GestureType) {
+        val apps = app.visibleApps()
+        choose("Open which app?", apps.map { it.displayLabel }) { which ->
+            updateSettings { it.copy(gestures = it.gestures + (type.name to SwipeAction.OpenApp(apps[which].id).encode())) }
+        }
+    }
+
+    override fun addDrawerTab() = editTab(CustomTab(UUID.randomUUID().toString(), "", emptySet()))
+
+    override fun editDrawerTab(tab: CustomTab) = choose(tab.title, listOf("Change name and apps", "Delete")) { which ->
+        if (which == 0) editTab(tab) else updateTabs { tabs -> tabs.filter { it.id != tab.id } }
+    }
+
+    private fun updateTabs(change: (List<CustomTab>) -> List<CustomTab>) =
+        updateSettings { it.copy(drawerTabs = CustomTabs.encode(change(CustomTabs.decode(it.drawerTabs)))) }
+
+    private fun editTab(tab: CustomTab) = askText("Tab name", tab.title) { title ->
+        val apps = app.visibleApps()
+        val picked = BooleanArray(apps.size) { apps[it].id in tab.appIds }
+        AlertDialog.Builder(this)
+            .setTitle("Apps in $title")
+            .setMultiChoiceItems(apps.map { it.displayLabel }.toTypedArray(), picked) { _, which, on -> picked[which] = on }
+            .setPositiveButton("Save") { _, _ ->
+                // Apps that are not shown now, e.g. because of the profile, stay in the tab.
+                val unseen = tab.appIds - apps.map { it.id }.toSet()
+                val edited = tab.copy(title = title, appIds = unseen + apps.filterIndexed { i, _ -> picked[i] }.map { it.id })
+                updateTabs { tabs -> if (tabs.any { it.id == tab.id }) tabs.map { if (it.id == tab.id) edited else it } else tabs + edited }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun askText(title: String, initial: String, onDone: (String) -> Unit) {
+        val field = EditText(this).apply {
+            setText(initial)
+            setSingleLine()
+        }
+        val frame = FrameLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(field)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(frame)
+            .setPositiveButton("Next") { _, _ -> field.text.toString().trim().let { if (it.isEmpty()) toast("Enter a name") else onDone(it) } }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     override fun onActionUnavailable(message: String) = toast(message)
 
     private fun runCommand(parsed: CommandParser.ParsedCommand) {
@@ -962,6 +1163,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     }
 
     override fun createBackup() = unlockBackups("Saves your setup, including hidden apps", backup::create)
+    override fun importNovaBackup() = backup.importNova()
     override fun restoreBackup() = unlockBackups("Replaces your setup, including hidden apps", backup::restore)
 
     override fun addAutomationRule() {
@@ -1081,7 +1283,7 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
             dragLayer.menu.isShowing -> dragLayer.menu.dismiss()
             resizeFrame.isShowing -> resizeFrame.dismiss()
             top != null -> top.onBack()
-            else -> workspace.snapToPage(0)
+            else -> workspace.snapToPage(defaultPage)
         }
     }
 
@@ -1091,7 +1293,11 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
         val wasCovered = overlays.any { it.isOpen } || dragLayer.menu.isShowing
         dragLayer.cancelDrag()
         closeOverlays()
-        if (!wasCovered) workspace.snapToPage(0)
+        if (wasCovered) return
+        // Coming back from another app also lands here, before onResume.
+        val wasAtHome = !isReturning && intent.hasCategory(Intent.CATEGORY_HOME)
+        if (wasAtHome && (ui.isListHome || workspace.currentPage == defaultPage)) onGesture(GestureType.HOME_BUTTON)
+        else workspace.snapToPage(defaultPage)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = DesktopModeManager.handleKeyEvent(
@@ -1108,11 +1314,13 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
 
     override fun onResume() {
         super.onResume()
+        isReturning = false
         if (settings.isOpen) settings.render()
     }
 
     override fun onStop() {
         super.onStop()
+        isReturning = true
         app.widgetManager.stopListening()
         app.saveLayoutNow()
         dragLayer.cancelDrag()
@@ -1128,6 +1336,8 @@ class LauncherActivity : AppCompatActivity(), GestureDispatcher.GestureCallbacks
     // endregion
 
     private companion object {
+        const val KEY_PENDING_ICON = "pending_icon_app"
+        const val ACTION_PLATE = 0xFF3A4A7A.toInt()
         const val KEY_PENDING_WIDGET = "pending_widget_id"
         const val REQUEST_CONFIGURE_WIDGET = 41
         const val TABLET_WIDTH_DP = 600

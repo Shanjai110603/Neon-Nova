@@ -36,8 +36,9 @@ class FolderView(
         contentDescription = "Folder name"
     }
     private val adapter = ChildAdapter()
+    private val grid = GridLayoutManager(context, 4)
     private val list = RecyclerView(context).apply {
-        layoutManager = GridLayoutManager(context, COLUMNS)
+        layoutManager = grid
         adapter = this@FolderView.adapter
         itemAnimator = null
     }
@@ -80,6 +81,7 @@ class FolderView(
 
     override fun applyState(state: LauncherUiState) {
         super.applyState(state)
+        grid.spanCount = state.settings.folderColumns
         setBackgroundColor(Color.BLACK.withAlpha(0x8C))
         (content.layoutParams as LayoutParams).width = if (state.isLandscape) dp(420) else MATCH_PARENT
         content.background = rounded(state.theme.surface, dp(28), state.theme.cardBorder)
@@ -122,9 +124,5 @@ class FolderView(
                 true
             }
         }
-    }
-
-    private companion object {
-        const val COLUMNS = 4
     }
 }

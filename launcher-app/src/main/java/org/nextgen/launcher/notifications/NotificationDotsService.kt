@@ -11,7 +11,7 @@ import org.nextgen.launcher.core.model.AppInfo
 import org.nextgen.launcher.features.settings.LauncherUiState
 
 /**
- * Tells the launcher which apps have a notification. Only package and profile are read, never the contents,
+ * Tells the launcher which apps have a notification. Only package and profile are read and counted, never the contents,
  * and nothing is stored. Runs only after the user grants notification access.
  */
 class NotificationDotsService : NotificationListenerService() {
@@ -22,7 +22,7 @@ class NotificationDotsService : NotificationListenerService() {
     override fun onNotificationRankingUpdate(rankingMap: RankingMap) = publish()
 
     override fun onListenerDisconnected() {
-        (application as LauncherApplication).notificationDots.value = emptySet()
+        (application as LauncherApplication).notificationDots.value = emptyMap()
     }
 
     private fun publish() {
@@ -40,7 +40,7 @@ class NotificationDotsService : NotificationListenerService() {
                 val serial = if (it.user == Process.myUserHandle()) AppInfo.OWNER else users.getSerialNumberForUser(it.user)
                 LauncherUiState.dotKey(it.packageName, serial)
             }
-            .toSet()
+            .groupingBy { it }.eachCount()
     }
 
     companion object {

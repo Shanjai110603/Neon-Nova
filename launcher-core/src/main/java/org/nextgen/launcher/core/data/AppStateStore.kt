@@ -11,10 +11,12 @@ class AppStateStore(context: Context) {
 
     private val hidden = prefs.getStringSet("hidden", emptySet()).orEmpty().toMutableSet()
     private val labels = readMap("labels") { json, key -> json.getString(key) }
+    private val icons = readMap("icons") { json, key -> json.getString(key) }
     private val launches = readMap("launches") { json, key -> json.getInt(key) }
 
     fun isHidden(id: String) = synchronized(lock) { id in hidden }
     fun label(id: String): String? = synchronized(lock) { labels[id] }
+    fun icon(id: String): String? = synchronized(lock) { icons[id] }
     fun launchCount(id: String): Int = synchronized(lock) { launches[id] ?: 0 }
 
     fun setHidden(id: String, value: Boolean) = synchronized(lock) {
@@ -27,6 +29,11 @@ class AppStateStore(context: Context) {
         prefs.edit().putString("labels", JSONObject(labels.toMap()).toString()).apply()
     }
 
+    fun setIcon(id: String, key: String?) = synchronized(lock) {
+        if (key == null) icons.remove(id) else icons[id] = key
+        prefs.edit().putString("icons", JSONObject(icons.toMap()).toString()).apply()
+    }
+
     fun recordLaunch(id: String) = synchronized(lock) {
         launches[id] = (launches[id] ?: 0) + 1
         prefs.edit().putString("launches", JSONObject(launches.toMap()).toString()).apply()
@@ -37,6 +44,7 @@ class AppStateStore(context: Context) {
             .put("hidden", JSONArray(hidden.toList()))
             .put("labels", JSONObject(labels.toMap()))
             .put("launches", JSONObject(launches.toMap()))
+            .put("icons", JSONObject(icons.toMap()))
     }
 
     /** Replaces everything with [json]. Parses all of it first, so a bad file changes nothing. */
@@ -44,6 +52,8 @@ class AppStateStore(context: Context) {
         val newHidden = json.getJSONArray("hidden").let { a -> List(a.length()) { a.getString(it) } }
         val newLabels = json.getJSONObject("labels").let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
         val newLaunches = json.getJSONObject("launches").let { o -> o.keys().asSequence().associateWith { o.getInt(it) } }
+        // Absent in backups from before icons could be changed.
+        val newIcons = json.optJSONObject("icons")?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } }.orEmpty()
         synchronized(lock) {
             hidden.clear()
             hidden += newHidden
@@ -51,10 +61,13 @@ class AppStateStore(context: Context) {
             labels += newLabels
             launches.clear()
             launches += newLaunches
+            icons.clear()
+            icons += newIcons
             prefs.edit()
                 .putStringSet("hidden", hidden.toSet())
                 .putString("labels", JSONObject(labels.toMap()).toString())
                 .putString("launches", JSONObject(launches.toMap()).toString())
+                .putString("icons", JSONObject(icons.toMap()).toString())
                 .apply()
         }
     }

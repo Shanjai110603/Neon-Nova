@@ -18,9 +18,18 @@ simulated Android environment, not on a phone.
 | Shortcuts added by other apps | Partly | Placement is tested; the request from another app needs a real phone |
 | Page effects, search bar and status bar options | Partly | Settled positions are tested; the motion needs a real phone |
 | Crash protection | Yes | Pauses widgets after three crashes within 30 seconds of starting |
-| Notification dots | Partly | Display is tested; reading notifications needs a real device |
+| Notification dots and counts | Partly | Display is tested; reading notifications needs a real device |
 | Automation rules | Yes | Run only while the launcher is in memory, and can be late after sleep |
-| Encrypted backup and restore | Yes | AES-256-GCM. Widgets are not carried to another phone |
+| Encrypted backup and restore | Yes | AES-256-GCM. Widgets and photos used as icons are not carried to another phone |
+| Import from Nova Launcher | Partly | Tested with files made from public descriptions of the format, not with a real backup. Brings in pages, folders and the dock. Leaves out widgets, drawer groups, settings and shortcuts to something inside an app |
+| Changing an app's icon | Partly | Symbols are tested; choosing from an icon pack or a photo needs a real phone |
+| Your own drawer tabs, swiping between tabs | Yes | |
+| Launcher actions as home icons | Yes | |
+| Folder that opens its first app | Yes | Swipe up on it to open the folder |
+| Endless pages, default page, hidden dock and page dots | Yes | Endless pages pause while an item is dragged |
+| Folder, dock and label styles | Partly | Checked in screenshots |
+| New apps added to the home screen | Yes | Off by default; only while the launcher is in memory |
+| Clock and date widgets | Partly | Their look is checked; adding them needs a real phone |
 | Widgets: add, set up, resize, remove | Partly | A widget's own setup screen is untested |
 | Saved layout and first-run layout | Yes | |
 | App list, install and uninstall updates | Yes | |
@@ -49,4 +58,8 @@ Wi-Fi, Bluetooth and battery-saver commands open the system controls. Android do
 
 ## Not built
 
-- Import of other launchers' backups (needs a sample file to work from)
+- Placing icons between grid cells
+- Several dock pages or rows
+- Room, tile and minimal home layouts
+- Weather, calendar, music and battery widgets
+- Contact and file search, which need sensitive permissions

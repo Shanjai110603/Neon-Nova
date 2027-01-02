@@ -29,6 +29,52 @@ object AppGlyphs {
         R.drawable.glyph_store to listOf("vending")
     ).flatMap { (glyph, names) -> names.map { it to glyph } }.toMap()
 
+    /** Every symbol by name, for choosing one by hand. */
+    val all: Map<String, Int> = linkedMapOf(
+        "archive" to R.drawable.glyph_archive,
+        "bell" to R.drawable.glyph_bell,
+        "bolt" to R.drawable.glyph_bolt,
+        "book" to R.drawable.glyph_book,
+        "briefcase" to R.drawable.glyph_briefcase,
+        "calculator" to R.drawable.glyph_calculator,
+        "calendar" to R.drawable.glyph_calendar,
+        "camera" to R.drawable.glyph_camera,
+        "car" to R.drawable.glyph_car,
+        "clock" to R.drawable.glyph_clock,
+        "code" to R.drawable.glyph_code,
+        "contrast" to R.drawable.glyph_contrast,
+        "folder" to R.drawable.glyph_folder,
+        "gamepad" to R.drawable.glyph_gamepad,
+        "globe" to R.drawable.glyph_globe,
+        "grid" to R.drawable.glyph_grid,
+        "home" to R.drawable.glyph_home,
+        "image" to R.drawable.glyph_image,
+        "info" to R.drawable.glyph_info,
+        "lock" to R.drawable.glyph_lock,
+        "mail" to R.drawable.glyph_mail,
+        "message" to R.drawable.glyph_message,
+        "mic" to R.drawable.glyph_mic,
+        "moon" to R.drawable.glyph_moon,
+        "music" to R.drawable.glyph_music,
+        "people" to R.drawable.glyph_people,
+        "person" to R.drawable.glyph_person,
+        "phone" to R.drawable.glyph_phone,
+        "pin" to R.drawable.glyph_pin,
+        "plane" to R.drawable.glyph_plane,
+        "screen" to R.drawable.glyph_screen,
+        "search" to R.drawable.glyph_search,
+        "shapes" to R.drawable.glyph_shapes,
+        "shield" to R.drawable.glyph_shield,
+        "sliders" to R.drawable.glyph_sliders,
+        "store" to R.drawable.glyph_store,
+        "touch" to R.drawable.glyph_touch,
+        "volume" to R.drawable.glyph_volume,
+        "widgets" to R.drawable.glyph_widgets
+    )
+
+    @DrawableRes
+    fun named(name: String): Int? = all[name]
+
     @DrawableRes
     fun forPackage(packageName: String): Int? {
         val name = packageName.lowercase()

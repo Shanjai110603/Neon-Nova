@@ -44,6 +44,8 @@ The release build is shrunk, so check it separately from the debug build.
 - [ ] Install and uninstall an app
 - [ ] Hide an app, lock hidden apps, open them with fingerprint and with PIN
 - [ ] Lock screen gesture, notification dots, a real icon pack, themed icons
+- [ ] Import a real Nova Launcher backup; change an icon to a photo and to one from a pack
+- [ ] Endless pages, Home button action, the clock and date widgets
 - [ ] Add a web page to the home screen from a browser
 - [ ] Create and restore a backup
 - [ ] Rotation, and a work profile if you have one
@@ -52,7 +54,7 @@ The release build is shrunk, so check it separately from the debug build.
 
 - **Package visibility:** declare `QUERY_ALL_PACKAGES`. Core purpose: launcher, which has to list and open every app.
 - **Device admin:** used only for the optional screen lock action.
-- **Notification access:** optional, used only to know which apps show a dot.
+- **Notification access:** optional, used only to know which apps have notifications and how many.
 - **Data safety:** no data is collected or shared. The app has no internet permission.
 - **Privacy policy:** publish [PRIVACY.md](PRIVACY.md) at a public address, with your contact details added.
 - **Artwork:** `docs/store/icon-512.png` is the store icon.

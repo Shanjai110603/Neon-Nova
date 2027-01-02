@@ -47,6 +47,7 @@ data class LayoutState(
                     .putOpt("swipeUp", item.swipeUp)
                 is WorkspaceItem.Folder -> json.put("type", "FOLDER")
                     .put("title", item.title)
+                    .put("opensFirstApp", item.opensFirstApp)
                     .put("children", JSONArray(item.items.map(::encode)))
                 is WorkspaceItem.Widget -> json.put("type", "WIDGET")
                     .put("appWidgetId", item.appWidgetId)
@@ -89,7 +90,8 @@ data class LayoutState(
                     position = position,
                     title = json.getString("title"),
                     items = json.getJSONArray("children").objects()
-                        .mapNotNull { decode(it) as? WorkspaceItem.AppIcon }
+                        .mapNotNull { decode(it) as? WorkspaceItem.AppIcon },
+                    opensFirstApp = json.optBoolean("opensFirstApp", false)
                 )
                 "WIDGET" -> WorkspaceItem.Widget(
                     id = id,

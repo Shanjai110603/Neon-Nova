@@ -45,6 +45,8 @@ class FakeAppRepository : AppRepository {
         publish(all.map { if (it.id == app.id) it.copy(isHidden = hidden) else it })
     override fun setCustomLabel(app: AppInfo, customLabel: String?) =
         publish(all.map { if (it.id == app.id) it.copy(customLabel = customLabel) else it })
+    override fun setCustomIcon(app: AppInfo, key: String?) =
+        publish(all.map { if (it.id == app.id) it.copy(customIconKey = key) else it })
     override fun isInstalled(packageName: String, userSerial: Long) = all.any { it.packageName == packageName }
     override fun getShortcuts(app: AppInfo) = emptyList<ShortcutInfo>()
     override fun getShortcutIcon(packageName: String, shortcutId: String, userSerial: Long) = null

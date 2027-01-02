@@ -1,5 +1,9 @@
 package org.nextgen.launcher
 
+import org.nextgen.launcher.features.backup.NovaImport
+import org.nextgen.launcher.features.backup.ImportedLayout
+import org.nextgen.launcher.core.model.WorkspaceItem
+import java.io.File
 import android.net.Uri
 import android.text.InputType
 import android.widget.EditText
@@ -26,6 +30,56 @@ class BackupFlow(private val activity: LauncherActivity, private val toast: (Str
 
     private val openFile = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) askPassphrase("Restore backup", "Restore", confirm = false) { read(uri, it) }
+    }
+
+    private val openNova = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) readNova(uri)
+    }
+
+    fun importNova() = try {
+        openNova.launch(arrayOf("*/*"))
+    } catch (_: android.content.ActivityNotFoundException) {
+        toast("This device has no file picker")
+    }
+
+    fun readNova(uri: Uri) {
+        activity.lifecycleScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                try {
+                    activity.contentResolver.openInputStream(uri)?.use { NovaImport.read(it, File(activity.cacheDir, "import.db")) }
+                } catch (_: IOException) {
+                    null
+                } catch (_: SecurityException) {
+                    null
+                }
+            }
+            if (imported == null) toast("No Nova home screen was found in this file") else confirmImport(imported)
+        }
+    }
+
+    private fun confirmImport(imported: ImportedLayout) {
+        val layout = imported.layout
+        val everything = layout.items + layout.dock
+        val folders = everything.count { it is WorkspaceItem.Folder }
+        val missing = app.countMissing(layout)
+        val message = buildString {
+            appendLine("${layout.pageCount} pages, ${everything.size - folders} icons, $folders folders, ${layout.dock.size} in the dock.")
+            if (missing > 0) appendLine("$missing apps are not installed and will be left out.")
+            if (imported.skippedWidgets > 0) appendLine("${imported.skippedWidgets} widgets have to be added again.")
+            if (imported.skippedOther > 0) appendLine("${imported.skippedOther} other items can't be brought over.")
+            append("\nThis replaces your current home screen.")
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("Import this home screen?")
+            .setMessage(message)
+            .setPositiveButton("Import") { _, _ ->
+                activity.lifecycleScope.launch {
+                    app.importLayout(imported)
+                    toast("Home screen imported")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     fun create() = askPassphrase("Protect your backup", "Choose file", confirm = true) {

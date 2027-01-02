@@ -27,8 +27,14 @@ object DrawerController {
     fun categoriesIn(apps: List<AppInfo>): List<AppCategory> =
         listOf(AppCategory.ALL) + AppCategory.entries.filter { c -> c != AppCategory.ALL && apps.any { it.category == c } }
 
-    fun filter(apps: List<AppInfo>, category: AppCategory, query: String): List<AppInfo> = apps.filter {
-        (category == AppCategory.ALL || it.category == category) &&
+    /** All apps first, then the user's own tabs, then the automatic ones. */
+    fun tabsFor(apps: List<AppInfo>, custom: List<CustomTab>, showCategories: Boolean): List<DrawerTab> {
+        val categories = if (showCategories) categoriesIn(apps).drop(1) else emptyList()
+        return listOf(DrawerTab.ALL) + custom.map(DrawerTab::Custom) + categories.map(DrawerTab::Category)
+    }
+
+    fun filter(apps: List<AppInfo>, tab: DrawerTab, query: String): List<AppInfo> = apps.filter {
+        tab.contains(it) &&
             (query.isBlank() || it.displayLabel.contains(query.trim(), ignoreCase = true))
     }
 

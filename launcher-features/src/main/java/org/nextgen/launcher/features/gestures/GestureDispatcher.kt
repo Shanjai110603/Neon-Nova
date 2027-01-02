@@ -15,6 +15,7 @@ class GestureDispatcher(
         fun onOpenCommandPalette()
         fun onOpenSettings()
         fun onSwitchProfile()
+        fun onLauncherAction(action: GestureAction)
         fun onActionUnavailable(message: String)
     }
 
@@ -26,6 +27,8 @@ class GestureDispatcher(
             GestureAction.OPEN_COMMAND_PALETTE -> callbacks.onOpenCommandPalette()
             GestureAction.OPEN_SETTINGS -> callbacks.onOpenSettings()
             GestureAction.ACTIVATE_NEXT_PROFILE -> callbacks.onSwitchProfile()
+            GestureAction.DEFAULT_PAGE, GestureAction.ADD_WIDGET, GestureAction.CHANGE_WALLPAPER, GestureAction.TOGGLE_DARK_THEME,
+            GestureAction.OPEN_VOLUME, GestureAction.OPEN_ASSISTANT, GestureAction.OPEN_HIDDEN_APPS -> callbacks.onLauncherAction(action)
             GestureAction.OPEN_NOTIFICATIONS ->
                 require(platformBridge.expandNotificationShade(), "Notifications are not available")
             GestureAction.OPEN_QUICK_SETTINGS ->

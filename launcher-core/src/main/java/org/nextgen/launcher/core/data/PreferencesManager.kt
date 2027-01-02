@@ -60,7 +60,26 @@ data class LauncherSettings(
     val pageEffect: String = "SLIDE",
     val drawerSort: String = "NAME",
     val showSearchBar: Boolean = true,
-    val hideStatusBar: Boolean = false
+    val hideStatusBar: Boolean = false,
+    val labelSizeSp: Int = 12,
+    val labelLines: Int = 1,
+    val labelColor: String = "WHITE",
+    val drawerIconSizeDp: Int = 56,
+    val pageMarginDp: Int = 12,
+    val infinitePages: Boolean = false,
+    val showPageDots: Boolean = true,
+    val defaultPage: Int = 0,
+    val showDock: Boolean = true,
+    val dockBackground: Boolean = true,
+    val dockLabels: Boolean = false,
+    val folderStyle: String = "GRID",
+    val folderColumns: Int = 4,
+    val drawerOpacity: Int = 96,
+    val drawerCategories: Boolean = true,
+    /** JSON list, see CustomTabs. */
+    val drawerTabs: String = "[]",
+    val notificationCounts: Boolean = false,
+    val addNewApps: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("gridColumns", gridColumns).put("gridRows", gridRows).put("dockColumns", dockColumns)
@@ -72,6 +91,24 @@ data class LauncherSettings(
         .put("landscapeColumns", landscapeColumns).put("landscapeRows", landscapeRows)
         .put("iconPack", iconPack).put("automationRules", automationRules)
         .put("themedIcons", themedIcons).put("pageEffect", pageEffect).put("drawerSort", drawerSort).put("showSearchBar", showSearchBar).put("hideStatusBar", hideStatusBar)
+        .put("labelSizeSp", labelSizeSp)
+        .put("labelLines", labelLines)
+        .put("labelColor", labelColor)
+        .put("drawerIconSizeDp", drawerIconSizeDp)
+        .put("pageMarginDp", pageMarginDp)
+        .put("infinitePages", infinitePages)
+        .put("showPageDots", showPageDots)
+        .put("defaultPage", defaultPage)
+        .put("showDock", showDock)
+        .put("dockBackground", dockBackground)
+        .put("dockLabels", dockLabels)
+        .put("folderStyle", folderStyle)
+        .put("folderColumns", folderColumns)
+        .put("drawerOpacity", drawerOpacity)
+        .put("drawerCategories", drawerCategories)
+        .put("drawerTabs", drawerTabs)
+        .put("notificationCounts", notificationCounts)
+        .put("addNewApps", addNewApps)
 
     companion object {
         /** Values missing from [json] keep their defaults, so older backups stay readable. */
@@ -103,7 +140,25 @@ data class LauncherSettings(
                 pageEffect = json.optString("pageEffect", d.pageEffect),
                 drawerSort = json.optString("drawerSort", d.drawerSort),
                 showSearchBar = json.optBoolean("showSearchBar", d.showSearchBar),
-                hideStatusBar = json.optBoolean("hideStatusBar", d.hideStatusBar)
+                hideStatusBar = json.optBoolean("hideStatusBar", d.hideStatusBar),
+                labelSizeSp = json.optInt("labelSizeSp", d.labelSizeSp),
+                labelLines = json.optInt("labelLines", d.labelLines),
+                labelColor = json.optString("labelColor", d.labelColor),
+                drawerIconSizeDp = json.optInt("drawerIconSizeDp", d.drawerIconSizeDp),
+                pageMarginDp = json.optInt("pageMarginDp", d.pageMarginDp),
+                infinitePages = json.optBoolean("infinitePages", d.infinitePages),
+                showPageDots = json.optBoolean("showPageDots", d.showPageDots),
+                defaultPage = json.optInt("defaultPage", d.defaultPage),
+                showDock = json.optBoolean("showDock", d.showDock),
+                dockBackground = json.optBoolean("dockBackground", d.dockBackground),
+                dockLabels = json.optBoolean("dockLabels", d.dockLabels),
+                folderStyle = json.optString("folderStyle", d.folderStyle),
+                folderColumns = json.optInt("folderColumns", d.folderColumns),
+                drawerOpacity = json.optInt("drawerOpacity", d.drawerOpacity),
+                drawerCategories = json.optBoolean("drawerCategories", d.drawerCategories),
+                drawerTabs = json.optString("drawerTabs", d.drawerTabs),
+                notificationCounts = json.optBoolean("notificationCounts", d.notificationCounts),
+                addNewApps = json.optBoolean("addNewApps", d.addNewApps)
             )
         }
     }
@@ -139,6 +194,24 @@ class PreferencesManager(private val context: Context) {
         private val DRAWER_SORT = stringPreferencesKey("drawer_sort")
         private val SHOW_SEARCH_BAR = booleanPreferencesKey("show_search_bar")
         private val HIDE_STATUS_BAR = booleanPreferencesKey("hide_status_bar")
+        private val LABEL_SIZE_SP = intPreferencesKey("label_size_sp")
+        private val LABEL_LINES = intPreferencesKey("label_lines")
+        private val LABEL_COLOR = stringPreferencesKey("label_color")
+        private val DRAWER_ICON_SIZE_DP = intPreferencesKey("drawer_icon_size_dp")
+        private val PAGE_MARGIN_DP = intPreferencesKey("page_margin_dp")
+        private val INFINITE_PAGES = booleanPreferencesKey("infinite_pages")
+        private val SHOW_PAGE_DOTS = booleanPreferencesKey("show_page_dots")
+        private val DEFAULT_PAGE = intPreferencesKey("default_page")
+        private val SHOW_DOCK = booleanPreferencesKey("show_dock")
+        private val DOCK_BACKGROUND = booleanPreferencesKey("dock_background")
+        private val DOCK_LABELS = booleanPreferencesKey("dock_labels")
+        private val FOLDER_STYLE = stringPreferencesKey("folder_style")
+        private val FOLDER_COLUMNS = intPreferencesKey("folder_columns")
+        private val DRAWER_OPACITY = intPreferencesKey("drawer_opacity")
+        private val DRAWER_CATEGORIES = booleanPreferencesKey("drawer_categories")
+        private val DRAWER_TABS = stringPreferencesKey("drawer_tabs")
+        private val NOTIFICATION_COUNTS = booleanPreferencesKey("notification_counts")
+        private val ADD_NEW_APPS = booleanPreferencesKey("add_new_apps")
         private const val GESTURE_PREFIX = "gesture_"
     }
 
@@ -150,9 +223,9 @@ class PreferencesManager(private val context: Context) {
     private fun read(p: Preferences): LauncherSettings {
         val d = LauncherSettings()
         return LauncherSettings(
-            gridColumns = (p[GRID_COLUMNS] ?: d.gridColumns).coerceIn(3, 8),
-            gridRows = (p[GRID_ROWS] ?: d.gridRows).coerceIn(3, 9),
-            dockColumns = (p[DOCK_COLUMNS] ?: d.dockColumns).coerceIn(3, 7),
+            gridColumns = (p[GRID_COLUMNS] ?: d.gridColumns).coerceIn(3, 12),
+            gridRows = (p[GRID_ROWS] ?: d.gridRows).coerceIn(3, 16),
+            dockColumns = (p[DOCK_COLUMNS] ?: d.dockColumns).coerceIn(3, 9),
             iconSizeDp = (p[ICON_SIZE_DP] ?: d.iconSizeDp).coerceIn(36, 72),
             showLabels = p[SHOW_LABELS] ?: d.showLabels,
             iconShape = p[ICON_SHAPE] ?: d.iconShape,
@@ -176,7 +249,25 @@ class PreferencesManager(private val context: Context) {
             pageEffect = p[PAGE_EFFECT] ?: d.pageEffect,
             drawerSort = p[DRAWER_SORT] ?: d.drawerSort,
             showSearchBar = p[SHOW_SEARCH_BAR] ?: d.showSearchBar,
-            hideStatusBar = p[HIDE_STATUS_BAR] ?: d.hideStatusBar
+            hideStatusBar = p[HIDE_STATUS_BAR] ?: d.hideStatusBar,
+            labelSizeSp = (p[LABEL_SIZE_SP] ?: d.labelSizeSp).coerceIn(9, 18),
+            labelLines = (p[LABEL_LINES] ?: d.labelLines).coerceIn(1, 2),
+            labelColor = p[LABEL_COLOR] ?: d.labelColor,
+            drawerIconSizeDp = (p[DRAWER_ICON_SIZE_DP] ?: d.drawerIconSizeDp).coerceIn(36, 72),
+            pageMarginDp = (p[PAGE_MARGIN_DP] ?: d.pageMarginDp).coerceIn(0, 40),
+            infinitePages = p[INFINITE_PAGES] ?: d.infinitePages,
+            showPageDots = p[SHOW_PAGE_DOTS] ?: d.showPageDots,
+            defaultPage = (p[DEFAULT_PAGE] ?: d.defaultPage).coerceIn(0, 8),
+            showDock = p[SHOW_DOCK] ?: d.showDock,
+            dockBackground = p[DOCK_BACKGROUND] ?: d.dockBackground,
+            dockLabels = p[DOCK_LABELS] ?: d.dockLabels,
+            folderStyle = p[FOLDER_STYLE] ?: d.folderStyle,
+            folderColumns = (p[FOLDER_COLUMNS] ?: d.folderColumns).coerceIn(3, 6),
+            drawerOpacity = (p[DRAWER_OPACITY] ?: d.drawerOpacity).coerceIn(40, 100),
+            drawerCategories = p[DRAWER_CATEGORIES] ?: d.drawerCategories,
+            drawerTabs = p[DRAWER_TABS] ?: d.drawerTabs,
+            notificationCounts = p[NOTIFICATION_COUNTS] ?: d.notificationCounts,
+            addNewApps = p[ADD_NEW_APPS] ?: d.addNewApps
         )
     }
 
@@ -208,6 +299,24 @@ class PreferencesManager(private val context: Context) {
             p[DRAWER_SORT] = s.drawerSort
             p[SHOW_SEARCH_BAR] = s.showSearchBar
             p[HIDE_STATUS_BAR] = s.hideStatusBar
+            p[LABEL_SIZE_SP] = s.labelSizeSp
+            p[LABEL_LINES] = s.labelLines
+            p[LABEL_COLOR] = s.labelColor
+            p[DRAWER_ICON_SIZE_DP] = s.drawerIconSizeDp
+            p[PAGE_MARGIN_DP] = s.pageMarginDp
+            p[INFINITE_PAGES] = s.infinitePages
+            p[SHOW_PAGE_DOTS] = s.showPageDots
+            p[DEFAULT_PAGE] = s.defaultPage
+            p[SHOW_DOCK] = s.showDock
+            p[DOCK_BACKGROUND] = s.dockBackground
+            p[DOCK_LABELS] = s.dockLabels
+            p[FOLDER_STYLE] = s.folderStyle
+            p[FOLDER_COLUMNS] = s.folderColumns
+            p[DRAWER_OPACITY] = s.drawerOpacity
+            p[DRAWER_CATEGORIES] = s.drawerCategories
+            p[DRAWER_TABS] = s.drawerTabs
+            p[NOTIFICATION_COUNTS] = s.notificationCounts
+            p[ADD_NEW_APPS] = s.addNewApps
             p.asMap().keys.filter { it.name.startsWith(GESTURE_PREFIX) }.forEach { p -= it }
             for ((gesture, action) in s.gestures) p[stringPreferencesKey(GESTURE_PREFIX + gesture)] = action
         }

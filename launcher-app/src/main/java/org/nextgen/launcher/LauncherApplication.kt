@@ -1,5 +1,7 @@
 package org.nextgen.launcher
 
+import org.nextgen.launcher.features.settings.HomeStyle
+import org.nextgen.launcher.features.backup.ImportedLayout
 import android.app.Application
 import android.app.WallpaperManager
 import android.content.BroadcastReceiver
@@ -115,7 +117,7 @@ open class LauncherApplication : Application() {
     private val isLandscape = MutableStateFlow(false)
 
     /** Filled by the notification listener when the user allows it. */
-    val notificationDots = MutableStateFlow(emptySet<String>())
+    val notificationDots = MutableStateFlow(emptyMap<String, Int>())
 
     /** Bumped when wallpaper colours or system dark mode change. */
     private val themeInputs = MutableStateFlow(0)
@@ -294,6 +296,7 @@ open class LauncherApplication : Application() {
             combine(appRepository.appsFlow, appRepository.hiddenAppsFlow) { _, _ -> }.collect { pruneLayout() }
         }
         _isLayoutReady.value = true
+        appScope.launch { addNewApps() }
         appScope.launch {
             workspaceLayoutManager.state.collectLatest {
                 delay(SAVE_DELAY_MS)
@@ -307,7 +310,8 @@ open class LauncherApplication : Application() {
     )
 
     private fun keepsApp(packageName: String, activityName: String?, serial: Long): Boolean =
-        appRepository.isInstalled(packageName, serial) && appRepository.hiddenAppsFlow.value.none {
+        packageName == this.packageName || // the launcher's own actions
+            appRepository.isInstalled(packageName, serial) && appRepository.hiddenAppsFlow.value.none {
             it.packageName == packageName && it.userSerial == serial && (activityName == null || it.activityName == activityName)
         }
 
@@ -339,6 +343,43 @@ open class LauncherApplication : Application() {
         if (item !is WorkspaceItem.Widget) return true
         val provider = widgetManager.getWidgetInfo(item.appWidgetId)?.provider ?: return false
         return provider.packageName == item.providerPackage && provider.className == item.providerClass
+    }
+
+    /** Number of icons in [layout] whose app is not on this phone. */
+    fun countMissing(layout: LayoutState): Int = layout.iconCount() - WorkspaceLayoutManager.prune(layout, ::keepsApp).iconCount()
+
+    private fun LayoutState.iconCount() = (items + dock).sumOf { if (it is WorkspaceItem.Folder) it.items.size else 1 }
+
+    /** Replaces the upright home screen and leaves the others, hidden apps and other settings alone. */
+    suspend fun importLayout(imported: ImportedLayout) {
+        val layouts = allLayouts() + (LayoutKey.PORTRAIT to imported.layout)
+        preferencesManager.update {
+            it.copy(
+                homeStyle = HomeStyle.GRID.name,
+                gridColumns = maxOf(it.gridColumns, imported.columns).coerceAtMost(12),
+                gridRows = maxOf(it.gridRows, imported.rows).coerceAtMost(16),
+                dockColumns = maxOf(it.dockColumns, imported.layout.dock.size)
+            )
+        }
+        replaceLayouts(layouts)
+    }
+
+    /** Puts apps that were installed while the launcher runs on the home screen, when the user wants that. */
+    private suspend fun addNewApps() {
+        fun key(app: AppInfo) = "${app.id}@${app.firstInstallTime}" // an update keeps the time, a new install does not
+        val known = (appRepository.appsFlow.value + appRepository.hiddenAppsFlow.value).map(::key).toMutableSet()
+        appRepository.appsFlow.collect { apps ->
+            val added = apps.filter { known.add(key(it)) && it.userSerial == AppInfo.OWNER }
+            val ui = uiState.value
+            if (!ui.settings.addNewApps || ui.settings.layoutLocked || ui.isListHome) return@collect
+            for (app in added) {
+                val layout = workspaceLayoutManager.state.value
+                val isPlaced = (layout.items + layout.dock).any { it is WorkspaceItem.AppIcon && it.packageName == app.packageName }
+                if (!isPlaced && workspaceLayoutManager.hasRoom(ui.columns, ui.rows)) {
+                    workspaceLayoutManager.addToFirstVacant(WorkspaceLayoutManager.iconFor(app), 0, ui.columns, ui.rows)
+                }
+            }
+        }
     }
 
     private suspend fun replaceLayouts(layouts: Map<LayoutKey, LayoutState>) {

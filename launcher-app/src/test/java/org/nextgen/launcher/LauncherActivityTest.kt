@@ -1,5 +1,14 @@
 package org.nextgen.launcher
 
+import org.nextgen.launcher.ui.IconPickerView
+import org.nextgen.launcher.features.workspace.WorkspaceLayoutManager
+import org.nextgen.launcher.features.workspace.LayoutState
+import org.nextgen.launcher.features.settings.FolderStyle
+import org.nextgen.launcher.features.icons.CustomIcon
+import org.nextgen.launcher.features.icons.AppGlyphs
+import org.nextgen.launcher.features.backup.ImportedLayout
+import org.nextgen.launcher.features.appdrawer.CustomTabs
+import org.nextgen.launcher.features.appdrawer.CustomTab
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
@@ -16,8 +25,10 @@ import android.os.Process
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.lifecycle.lifecycleScope
 import java.io.File
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -549,7 +560,7 @@ class LauncherActivityTest {
     @Test
     fun notificationDotsFollowTheListener() {
         loadApps()
-        app.notificationDots.value = setOf(LauncherUiState.dotKey("com.phone", 0))
+        app.notificationDots.value = mapOf(LauncherUiState.dotKey("com.phone", 0) to 1)
         finger.hold(50)
         assertTrue(activity.dock.viewFor(icon("phone").id)!!.contentDescription.contains("notifications"))
         assertFalse(activity.dock.viewFor(icon("messages").id)!!.contentDescription.contains("notifications"))
@@ -674,6 +685,182 @@ class LauncherActivityTest {
         assertEquals(SettingsCategory.GESTURES, activity.settings.category)
     }
 
+    @Test
+    fun gesturesCanOpenApps() {
+        loadApps()
+        val notes = SwipeAction.OpenApp(apps.first { it.packageName == "com.notes" }.id).encode()
+        update { it.copy(gestures = mapOf("SWIPE_DOWN" to notes, "HOME_BUTTON" to "OPEN_SEARCH")) }
+        finger.swipe(540f, 300f, 540f, 1000f)
+        assertEquals(listOf("com.notes"), app.fakeApps.launched)
+
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        controller.pause().stop()
+        controller.start().newIntent(home).resume()
+        assertFalse("Returning from an app is not a second press", activity.search.isOpen)
+        controller.pause().newIntent(home).resume()
+        assertTrue(activity.search.isOpen)
+    }
+
+    @Test
+    fun homeButtonReturnsToTheDefaultPage() {
+        loadApps()
+        update { it.copy(defaultPage = 1, gestures = mapOf("HOME_BUTTON" to "OPEN_SEARCH")) }
+        layoutPass()
+        assertEquals(0, activity.workspace.currentPage)
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        controller.pause().newIntent(home).resume()
+        assertEquals(1, activity.workspace.currentPage)
+        assertFalse(activity.search.isOpen)
+    }
+
+    @Test
+    fun endlessPagesWrapAround() {
+        loadApps()
+        app.workspaceLayoutManager.addPage()
+        layoutPass()
+        fun swipe(from: Float, to: Float) {
+            finger.swipe(from, 300f, to, 300f)
+            finger.hold(600)
+            layoutPass()
+        }
+        swipe(200f, 900f)
+        assertEquals("Off by default", 0, activity.workspace.currentPage)
+        fun settledAt(page: Int) = waitFor("settling") {
+            finger.hold(50)
+            activity.workspace.computeScroll() // called for each frame on a phone
+            activity.workspace.scrollX == page * activity.workspace.width
+        }
+        for (reduced in listOf(true, false)) {
+            update { it.copy(infinitePages = true, reducedMotion = reduced) }
+            layoutPass()
+            swipe(200f, 900f)
+            assertEquals(2, activity.workspace.currentPage)
+            settledAt(2)
+            swipe(900f, 200f)
+            assertEquals(0, activity.workspace.currentPage)
+            settledAt(0)
+        }
+    }
+
+    @Test
+    fun launcherActionsWorkAsIconsAndStay() {
+        loadApps()
+        app.addShortcut(WorkspaceItem.Shortcut("act", ItemPosition(0, 0, 0), app.packageName, "action:OPEN_SETTINGS", "Open launcher settings"))
+        app.fakeApps.uninstall("com.chess")
+        waitFor("icon") { activity.workspace.viewFor("act") != null }
+        activity.workspace.viewFor("act")!!.performClick()
+        assertTrue(activity.settings.isOpen)
+    }
+
+    @Test
+    fun folderCanOpenItsFirstApp() {
+        loadApps()
+        val from = boundsOf(icon("chess"))
+        val to = boundsOf(icon("maps"))
+        finger.longPressAndDrag(from.exactCenterX(), from.exactCenterY(), to.exactCenterX(), to.exactCenterY())
+        fun folder() = layout.items.filterIsInstance<WorkspaceItem.Folder>().single()
+        app.workspaceLayoutManager.updateItem(folder().copy(opensFirstApp = true))
+        layoutPass()
+        activity.workspace.viewFor(folder().id)!!.performClick()
+        assertEquals(listOf("com.maps"), app.fakeApps.launched)
+        assertFalse(activity.folder.isOpen)
+        val at = boundsOf(folder())
+        finger.swipe(at.exactCenterX(), at.exactCenterY(), at.exactCenterX(), at.exactCenterY() - 700)
+        assertTrue(activity.folder.isOpen)
+        assertFalse(activity.drawer.isOpen)
+    }
+
+    @Test
+    fun customTabsFilterTheDrawer() {
+        loadApps()
+        val ids = apps.filter { it.packageName in listOf("com.maps", "com.chess") }.map { it.id }.toSet()
+        update { it.copy(drawerTabs = CustomTabs.encode(listOf(CustomTab("t", "Trips", ids))), drawerCategories = false) }
+        activity.onOpenAppDrawer()
+        layoutPass()
+        finger.swipe(800f, 1200f, 200f, 1200f)
+        assertEquals("Trips", activity.drawer.selectedTitle)
+        assertEquals(listOf("com.chess", "com.maps"), activity.drawer.shownApps.map { it.packageName })
+        finger.swipe(200f, 1200f, 800f, 1200f)
+        assertEquals(apps.size, activity.drawer.shownApps.size)
+        update { it.copy(drawerTabs = "broken") }
+        assertEquals(apps.size, activity.drawer.shownApps.size)
+    }
+
+    @Test
+    fun dockAndPageDotsCanBeHidden() {
+        loadApps()
+        layoutPass()
+        val before = activity.workspace.height
+        update { it.copy(showDock = false, showPageDots = false) }
+        layoutPass()
+        assertEquals(View.GONE, activity.dock.visibility)
+        assertTrue(activity.workspace.height > before)
+        assertEquals("The dock keeps its icons", 4, layout.dock.size)
+        // Dropping near the bottom lands on the page, not in the hidden dock.
+        val from = boundsOf(icon("chess"))
+        finger.longPressAndDrag(from.exactCenterX(), from.exactCenterY(), 900f, activity.workspace.bottom - 60f)
+        assertEquals(4, layout.dock.size)
+    }
+
+    @Test
+    fun appIconCanBeReplaced() {
+        loadApps()
+        val maps = apps.first { it.packageName == "com.maps" }
+        app.fakeApps.setCustomIcon(maps, CustomIcon.Symbol("map").encode())
+        activity.iconPicker.show(AppGlyphs.all.keys.map { IconPickerView.Choice(it, CustomIcon.Symbol(it)) }) {}
+        assertTrue(activity.iconPicker.shown.size > 30)
+        activity.iconPicker.close()
+        for (key in listOf("symbol:map", "symbol:gone", "pack:not.installed/x", "image:../../layout.json", "rubbish")) {
+            val view = android.widget.ImageView(activity)
+            app.iconEngine.loadInto(view, maps.copy(customIconKey = key), app.uiState.value.iconStyle, 96)
+            waitFor("a picture for $key") {
+                finger.hold(20)
+                view.drawable != null
+            }
+        }
+        assertNull(CustomIcon.decode("image:../../layout.json"))
+    }
+
+    @Test
+    fun countsReplaceDots() {
+        loadApps()
+        update { it.copy(notificationCounts = true) }
+        app.notificationDots.value = mapOf(LauncherUiState.dotKey("com.phone", 0) to 12)
+        finger.hold(50)
+        assertTrue(activity.dock.viewFor(icon("phone").id)!!.contentDescription.contains("12 notifications"))
+    }
+
+    @Test
+    fun importedHomeReplacesTheUprightOne() {
+        loadApps()
+        val maps = WorkspaceLayoutManager.iconFor(apps.first { it.packageName == "com.maps" }, ItemPosition(1, 5, 7))
+        val gone = maps.copy(id = "gone", position = ItemPosition(0, 0, 0), packageName = "com.gone")
+        val imported = ImportedLayout(LayoutState(listOf(maps, gone), pageCount = 2), 6, 8, 0, 0)
+        assertEquals(1, app.countMissing(imported.layout))
+        val job = activity.lifecycleScope.launch { app.importLayout(imported) }
+        waitFor("import") { job.isCompleted }
+        layoutPass()
+        assertEquals(listOf(maps), layout.items)
+        assertEquals(6, app.uiState.value.columns)
+        assertEquals(8, app.uiState.value.rows)
+    }
+
+    @Test
+    fun newAppsCanBeAddedToHome() {
+        loadApps()
+        fun install(name: String) {
+            app.fakeApps.load(*(app.fakeApps.appsFlow.value + testApp(name)).toTypedArray())
+            finger.hold(100)
+        }
+        fun isOnHome(name: String) = (layout.items).any { (it as? WorkspaceItem.AppIcon)?.packageName == "com.$name" }
+        install("first")
+        assertFalse("Off by default", isOnHome("first"))
+        update { it.copy(addNewApps = true) }
+        install("second")
+        assertTrue(isOnHome("second"))
+        assertFalse(isOnHome("first"))
+    }
+
     /** Writes PNGs for a person to look at when -Dscreenshots=<dir> is given. */
     @Test
     fun screenshots() {
@@ -717,11 +904,38 @@ class LauncherActivityTest {
         activity.settings.show(SettingsCategory.PROFILES)
         shoot(dir, "settings-profiles-dark")
         activity.settings.close()
-        app.notificationDots.value = setOf(LauncherUiState.dotKey("com.phone", 0), LauncherUiState.dotKey("com.messages", 0))
+        app.notificationDots.value = mapOf(LauncherUiState.dotKey("com.phone", 0) to 1, LauncherUiState.dotKey("com.messages", 0) to 3)
         update { it.copy(homeStyle = "LIST", themeMode = "DARK") }
         shoot(dir, "home-list")
         update { it.copy(homeStyle = "GRID", themeMode = "LIGHT", allowRotation = true) }
         shoot(dir, "home-dots")
+        for (page in listOf(SettingsCategory.DOCK_FOLDERS, SettingsCategory.APP_DRAWER, SettingsCategory.GESTURES)) {
+            activity.openSettings(page)
+            shoot(dir, "new-settings-" + page.name.lowercase())
+        }
+        activity.settings.close()
+        activity.iconPicker.show(AppGlyphs.all.keys.map { IconPickerView.Choice(it, CustomIcon.Symbol(it)) }) {}
+        shoot(dir, "new-icon-picker")
+        activity.iconPicker.close()
+        GestureAction.entries.drop(1).take(8).forEach {
+            app.addShortcut(WorkspaceItem.Shortcut(it.name, ItemPosition(0, 0, 0), app.packageName, "action:" + it.name, it.displayName))
+        }
+        for (style in FolderStyle.entries) {
+            update { it.copy(folderStyle = style.name, notificationCounts = true, dockLabels = true, labelLines = 2, themeMode = "DARK") }
+            shoot(dir, "new-home-" + style.name.lowercase())
+        }
+        update { it.copy(gridColumns = 9, gridRows = 12, iconSizeDp = 40, dockBackground = false, dockLabels = false, labelLines = 1, labelSizeSp = 9) }
+        shoot(dir, "new-home-dense")
+        val clocks = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            for (id in listOf(R.layout.widget_clock, R.layout.widget_clock_date, R.layout.widget_date)) {
+                addView(activity.layoutInflater.inflate(id, this, false), ViewGroup.LayoutParams.MATCH_PARENT, 400)
+            }
+        }
+        activity.dragLayer.addView(clocks)
+        shoot(dir, "new-widgets")
+        activity.dragLayer.removeView(clocks)
+        update { it.copy(gridColumns = 5, gridRows = 6, iconSizeDp = 56, dockBackground = true, labelSizeSp = 12, notificationCounts = false) }
         val real = listOf(
             "android.dialer" to "Phone", "android.messaging" to "Messages", "android.chrome" to "Chrome", "android.camera" to "Camera",
             "android.calendar" to "Calendar", "android.deskclock" to "Clock", "android.calculator2" to "Calculator", "android.contacts" to "Contacts",

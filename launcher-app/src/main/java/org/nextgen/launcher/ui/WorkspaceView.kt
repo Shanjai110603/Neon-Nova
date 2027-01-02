@@ -27,6 +27,10 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
 
     private var columns = 0
     private var rows = 0
+    private var marginDp = 0
+
+    /** The last page is followed by the first one. */
+    private var isEndless = false
 
     var currentPage = 0
         private set
@@ -40,13 +44,15 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
     val currentPageView: WorkspacePageView get() = getChildAt(currentPage) as WorkspacePageView
 
     fun bind(layout: LayoutState, content: HomeContent, views: HomeItemViews, extraPage: Boolean) {
-        if (columns != content.ui.columns || rows != content.ui.rows) {
+        if (columns != content.ui.columns || rows != content.ui.rows || marginDp != content.ui.settings.pageMarginDp) {
+            marginDp = content.ui.settings.pageMarginDp
             columns = content.ui.columns
             rows = content.ui.rows
             removeAllViews()
         }
         reducedMotion = content.ui.reducedMotion
         effect = if (reducedMotion) PageEffect.SLIDE else PageEffect.of(content.ui.settings.pageEffect)
+        isEndless = content.ui.settings.infinitePages && !extraPage
         val wanted = layout.pageCount + if (extraPage) 1 else 0
         while (childCount > wanted) removeViewAt(childCount - 1)
         while (childCount < wanted) addView(newPage())
@@ -58,7 +64,7 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
         onPageChanged()
     }
 
-    private fun newPage() = WorkspacePageView(context, columns, rows).apply {
+    private fun newPage() = WorkspacePageView(context, columns, rows, marginDp).apply {
         setOnLongClickListener {
             onEmptySpaceLongClick()
             true
@@ -66,14 +72,17 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
     }
 
     fun snapToPage(page: Int, animate: Boolean = true) {
-        currentPage = page.coerceIn(0, (childCount - 1).coerceAtLeast(0))
-        val target = currentPage * width
+        val wraps = isEndless && childCount > 1 && animate
+        // One step past either end is shown there and becomes the page at the other end once settled.
+        val place = if (wraps) page.coerceIn(-1, childCount) else page.coerceIn(0, (childCount - 1).coerceAtLeast(0))
+        currentPage = if (childCount == 0) 0 else place.mod(childCount)
+        val target = place * width
         scroller.forceFinished(true)
         if (animate && !reducedMotion && width > 0) {
             scroller.startScroll(scrollX, 0, target - scrollX, 0, 280)
             postInvalidateOnAnimation()
         } else {
-            scrollTo(target, 0)
+            scrollTo(currentPage * width, 0)
         }
         updateAccessibility()
         onPageChanged()
@@ -83,12 +92,18 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
         if (width == 0) return
         for (i in 0 until childCount) {
             val page = getChildAt(i)
-            val offset = (i * width - scrollX) / width.toFloat()
+            val direct = (i * width - scrollX) / width.toFloat()
+            val offset = when {
+                !isEndless || childCount < 2 -> direct
+                direct > childCount / 2f -> direct - childCount
+                direct < -childCount / 2f -> direct + childCount
+                else -> direct
+            }
             val pose = effect.pose(offset)
             page.alpha = pose.alpha
             page.scaleX = pose.scale
             page.scaleY = pose.scale
-            page.translationX = pose.shift * width
+            page.translationX = (pose.shift + offset - direct) * width
             page.rotationY = pose.rotation
             page.cameraDistance = width * 8f
             page.pivotX = if (effect != PageEffect.CUBE) width / 2f else if (offset < 0) width.toFloat() else 0f
@@ -124,7 +139,7 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
 
     override fun computeScroll() {
         if (scroller.computeScrollOffset()) {
-            scrollTo(scroller.currX, 0)
+            scrollTo(if (scroller.isFinished) currentPage * width else scroller.currX, 0)
             postInvalidateOnAnimation()
         }
     }
@@ -136,6 +151,13 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
                 downY = ev.y
                 lastX = ev.x
                 isPaging = !scroller.isFinished
+                if (isPaging && childCount > 0) {
+                    // Caught between the last and first page: continue from the real position of the new page.
+                    scroller.forceFinished(true)
+                    val turn = childCount * width
+                    if (scrollX < currentPage * width - turn / 2) scrollTo(scrollX + turn, 0)
+                    else if (scrollX > currentPage * width + turn / 2) scrollTo(scrollX - turn, 0)
+                }
                 velocity?.recycle()
                 velocity = VelocityTracker.obtain().apply { addMovement(ev) }
             }
@@ -164,7 +186,9 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
                 if (isPaging) {
                     val limit = ((childCount - 1) * width).coerceAtLeast(0)
                     var delta = lastX - ev.x
-                    if (scrollX + delta < 0 || scrollX + delta > limit) delta /= 3f // resistance past the ends
+                    val isPastEnd = scrollX + delta < 0 || scrollX + delta > limit
+                    if (isPastEnd && !isEndless) delta /= 3f // resistance past the ends
+                    if (isEndless) delta = delta.coerceIn(-width.toFloat() - scrollX, limit + width.toFloat() - scrollX)
                     scrollBy(delta.toInt(), 0)
                     lastX = ev.x
                 }
@@ -175,7 +199,7 @@ class WorkspaceView(context: Context) : ViewGroup(context) {
                 val page = when {
                     speed < -FLING_VELOCITY -> currentPage + 1
                     speed > FLING_VELOCITY -> currentPage - 1
-                    width > 0 -> (scrollX + width / 2) / width
+                    width > 0 -> (scrollX + width / 2).floorDiv(width)
                     else -> currentPage
                 }
                 isPaging = false

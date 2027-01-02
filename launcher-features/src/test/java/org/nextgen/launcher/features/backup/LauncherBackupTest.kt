@@ -18,10 +18,17 @@ class LauncherBackupTest {
         themeMode = "DARK", activeProfileId = "work", layoutLocked = true, drawerViewMode = "LIST", drawerColumns = 5,
         lockHiddenApps = true, reducedMotion = true, gestures = mapOf("SWIPE_UP" to "NONE"), homeStyle = "LIST",
         allowRotation = true, landscapeColumns = 8, landscapeRows = 4, iconPack = "com.pack", automationRules = "[1]", themedIcons = true,
-            pageEffect = "CUBE", drawerSort = "NEWEST", showSearchBar = false, hideStatusBar = true
+            pageEffect = "CUBE", drawerSort = "NEWEST", showSearchBar = false, hideStatusBar = true,
+        labelSizeSp = 10, labelLines = 2, labelColor = "BLACK", drawerIconSizeDp = 44, pageMarginDp = 3, infinitePages = true,
+        showPageDots = false, defaultPage = 2, showDock = false, dockBackground = false, dockLabels = true, folderStyle = "LINE",
+        folderColumns = 5, drawerOpacity = 70, drawerCategories = false, drawerTabs = "[2]", notificationCounts = true, addNewApps = true
     )
     private val layout = LayoutState(
-        listOf(WorkspaceItem.AppIcon("a", ItemPosition(0, 1, 1), "com.secret", "Main", "A", swipeUp = "app:x"))
+        listOf(WorkspaceItem.AppIcon("a", ItemPosition(0, 1, 1), "com.secret", "Main", "A", swipeUp = "app:x")) +
+            WorkspaceItem.Folder(
+                "f", ItemPosition(0, 2, 2), "Two",
+                listOf("b", "c").map { WorkspaceItem.AppIcon(it, ItemPosition(0, 0, 0), "com.$it", "Main", it) }, opensFirstApp = true
+            )
     )
     private val text = LauncherBackup(settings, mapOf(LayoutKey.LANDSCAPE to layout), JSONObject().put("hidden", "x"))
         .encrypt("correct horse".toCharArray())

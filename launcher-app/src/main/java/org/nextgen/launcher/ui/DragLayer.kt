@@ -281,7 +281,7 @@ class DragLayer(
         d.overRemove = touchY < removeTarget.bottom + dp(8)
         val row: DropRow = if (host.isListHome) favourites else dock
         val rowView = row as View
-        val overDock = !d.overRemove && (host.isListHome || centreY >= dock.top)
+        val overDock = !d.overRemove && (host.isListHome || dock.visibility == VISIBLE && centreY >= dock.top)
         var highlight: ItemPosition? = null
         d.action = when {
             d.overRemove -> DragAction.Invalid

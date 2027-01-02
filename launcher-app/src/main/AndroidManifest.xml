@@ -70,6 +70,42 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".widgets.ClockWidget"
+            android:exported="false"
+            android:label="@string/widget_clock">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_clock_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.ClockDateWidget"
+            android:exported="false"
+            android:label="@string/widget_clock_date">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_clock_date_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.DateWidget"
+            android:exported="false"
+            android:label="@string/widget_date">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_date_info" />
+        </receiver>
+
         <!-- Opt-in: shows a dot on apps that have a notification -->
         <service
             android:name=".notifications.NotificationDotsService"

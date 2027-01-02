@@ -4,19 +4,19 @@ An Android home-screen launcher written in Kotlin with Android Views. Runs on An
 
 ## What works
 
-- **Home screen:** pages, a dock, folders and widgets. Touch and hold to open a menu, keep moving to drag. Removing something can be undone, and the layout can be locked. Browsers and other apps can add shortcuts.
+- **Home screen:** up to 9 pages with grids up to 12 by 16, a dock, folders and widgets, including clock and date widgets of its own. Pages can be endless, and any page can be the default. Touch and hold to open a menu, keep moving to drag. Removing something can be undone, and the layout can be locked. Browsers and other apps can add shortcuts.
 - **List home:** an alternative one-handed home with up to 8 favourites and an A–Z strip.
 - **Landscape and tablets:** a separate landscape layout, and a taskbar on large screens.
-- **App drawer:** grid or list, sorted by name, use or install date, with category tabs, filtering and an A–Z strip.
+- **App drawer:** grid or list, sorted by name, use or install date, with automatic tabs, your own tabs, filtering and an A–Z strip.
 - **Search:** apps, actions inside apps, device and launcher settings, a calculator, unit conversion, and web or app store search. Tolerates typos and matches Tamil with Latin spelling.
 - **Command palette:** typed commands such as `torch on`, `work profile`, `dark theme` or `open maps`.
-- **Appearance:** wallpaper colours, light, dark, black and neon themes; icon packs, icons recoloured to match the theme, icon shape, size and labels, page effects, and optional notification dots.
-- **Gestures:** swipes, double and triple tap, and pinches, each assignable in Settings. Single icons can have their own swipe-up action.
+- **Appearance:** wallpaper colours, light, dark, black and neon themes; icon packs, icons recoloured to match the theme, icon shape and size, a different icon for any app, label size and colour, folder and dock styles, page effects, and optional notification dots or counts.
+- **Gestures:** swipes, double and triple tap, pinches and the Home button can each run an action or open an app. Single icons can have their own swipe-up action, and launcher actions can be placed on the home screen as icons.
 - **Privacy:** hidden apps, optionally behind your fingerprint, face or PIN.
 - **Profiles:** Work, Study, Gaming and others, each with a theme and hidden app categories.
 - **Automation:** switch profile or theme by time, charging or battery level.
 - **Crash protection:** if the launcher keeps crashing at start, widgets are paused so the home screen still opens.
-- **Backup:** save and restore everything in a passphrase-encrypted file.
+- **Backup:** save and restore everything in a passphrase-encrypted file, or bring your home screen over from a Nova Launcher backup.
 
 [docs/FEATURE_COMPLETION_REPORT.md](docs/FEATURE_COMPLETION_REPORT.md) lists what is partly built or missing.
 

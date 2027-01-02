@@ -14,9 +14,9 @@ import org.nextgen.launcher.features.workspace.DragAndDropCoordinator
 /**
  * One home-screen page: a grid of icons, folders and widgets.
  */
-class WorkspacePageView(context: Context, private val columns: Int, private val rows: Int) : ViewGroup(context) {
+class WorkspacePageView(context: Context, private val columns: Int, private val rows: Int, marginDp: Int) : ViewGroup(context) {
 
-    private val margin = dp(12)
+    private val margin = dp(marginDp)
     private val widgetInset = dp(4)
     private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var highlight: ItemPosition? = null

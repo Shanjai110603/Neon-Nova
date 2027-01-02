@@ -1,5 +1,8 @@
 package org.nextgen.launcher.features.settings
 
+import org.nextgen.launcher.features.gestures.SwipeAction
+import org.nextgen.launcher.features.appdrawer.CustomTabs
+import org.nextgen.launcher.features.appdrawer.CustomTab
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.nextgen.launcher.core.data.LauncherSettings
@@ -31,6 +34,11 @@ interface SettingsActions {
     /** Package name to label. */
     val iconPacks: List<Pair<String, String>>
     fun openNotificationAccess()
+    fun appLabel(appId: String): String
+    fun chooseGestureApp(type: GestureType)
+    fun addDrawerTab()
+    fun editDrawerTab(tab: CustomTab)
+    fun importNovaBackup()
     fun addAutomationRule()
     fun editAutomationRule(rule: AutomationRule)
     fun createBackup()
@@ -71,7 +79,19 @@ class SettingsRepository(
                     "Notification dots", "Needs notification access. Only which apps have notifications is used, never their text.",
                     actions.areNotificationDotsAllowed
                 ) { actions.openNotificationAccess() } +
+                SettingItem.Toggle("Count notifications", "Shows a number instead of a dot", s.notificationCounts) { v -> save { it.copy(notificationCounts = v) } } +
                 rotationItems(s, actions)
+
+            SettingsCategory.DOCK_FOLDERS -> listOf(
+                SettingItem.Toggle("Show dock", "Hiding it keeps its icons for later", s.showDock) { v -> save { it.copy(showDock = v) } },
+                SettingItem.Slider("Dock icons", "Most icons the dock can hold", 3..9, s.dockColumns) { v -> save { it.copy(dockColumns = v) } },
+                SettingItem.Toggle("Dock background", "A translucent bar behind the dock", s.dockBackground) { v -> save { it.copy(dockBackground = v) } },
+                SettingItem.Toggle("Dock labels", "Shows app names in the dock", s.dockLabels) { v -> save { it.copy(dockLabels = v) } },
+                SettingItem.Choice(
+                    "Folder preview", "How a closed folder shows its apps", FolderStyle.entries.map { it.name to it.title }, s.folderStyle
+                ) { v -> save { it.copy(folderStyle = v) } },
+                SettingItem.Slider("Folder columns", "Apps across in an open folder", 3..6, s.folderColumns) { v -> save { it.copy(folderColumns = v) } }
+            )
 
             SettingsCategory.APP_DRAWER -> listOf(
                 SettingItem.Choice("Layout", "How apps are arranged", DrawerViewMode.entries.map { it.name to it.title }, s.drawerViewMode) { v ->
@@ -81,8 +101,13 @@ class SettingsRepository(
                     "Sort by", "Choosing a letter on the side strip always uses name order",
                     DrawerSort.entries.map { it.name to it.title }, s.drawerSort
                 ) { v -> save { it.copy(drawerSort = v) } },
-                SettingItem.Slider("Columns", "Used by the grid layout", 3..6, s.drawerColumns) { v -> save { it.copy(drawerColumns = v) } }
-            )
+                SettingItem.Slider("Columns", "Used by the grid layout", 3..7, s.drawerColumns) { v -> save { it.copy(drawerColumns = v) } },
+                SettingItem.Slider("Icon size", "In dp", 40..68, s.drawerIconSizeDp) { v -> save { it.copy(drawerIconSizeDp = v) } },
+                SettingItem.Slider("Background", "Percent; lower shows more of the wallpaper", 40..100, s.drawerOpacity) { v -> save { it.copy(drawerOpacity = v) } },
+                SettingItem.Toggle("Automatic tabs", "Groups apps by type. Swipe sideways to change tab.", s.drawerCategories) { v -> save { it.copy(drawerCategories = v) } }
+            ) + CustomTabs.decode(s.drawerTabs).map { tab ->
+                SettingItem.Action(tab.title, if (tab.appIds.size == 1) "Your tab, 1 app" else "Your tab, ${tab.appIds.size} apps") { actions.editDrawerTab(tab) }
+            } + SettingItem.Action("Add a tab", "Choose a name and the apps in it", onClick = actions::addDrawerTab)
 
             SettingsCategory.ICONS -> listOf(
                 SettingItem.Choice(
@@ -96,7 +121,12 @@ class SettingsRepository(
                     save { it.copy(iconShape = v) }
                 },
                 SettingItem.Slider("Size", "In dp", 40..68, s.iconSizeDp) { v -> save { it.copy(iconSizeDp = v) } },
-                SettingItem.Toggle("Labels on home screen", "Shows app names under icons", s.showLabels) { v -> save { it.copy(showLabels = v) } }
+                SettingItem.Toggle("Labels on home screen", "Shows app names under icons", s.showLabels) { v -> save { it.copy(showLabels = v) } },
+                SettingItem.Slider("Label size", "Home screen, folders and drawer", 9..18, s.labelSizeSp) { v -> save { it.copy(labelSizeSp = v) } },
+                SettingItem.Slider("Label lines", "Two lines fit longer names", 1..2, s.labelLines) { v -> save { it.copy(labelLines = v) } },
+                SettingItem.Choice("Label colour", "On the home screen", LabelColor.entries.map { it.name to it.title }, s.labelColor) { v ->
+                    save { it.copy(labelColor = v) }
+                }
             )
 
             SettingsCategory.APPEARANCE -> listOf(
@@ -116,12 +146,20 @@ class SettingsRepository(
             )
 
             SettingsCategory.GESTURES -> GestureType.entries.map { type ->
+                val target = type.targetIn(s.gestures)
+                val app = (target as? SwipeAction.OpenApp)?.let { it.encode() to "Open ${actions.appLabel(it.appId)}" }
                 SettingItem.Choice(
                     type.displayName,
-                    if (type == GestureType.DOUBLE_TAP || type == GestureType.TRIPLE_TAP) "On an empty part of the home screen"
-                    else "Anywhere on the home screen",
-                    GestureAction.entries.map { it.name to it.displayName }, type.actionIn(s.gestures).name
-                ) { v -> save { it.copy(gestures = it.gestures + (type.name to v)) } }
+                    when (type) {
+                        GestureType.DOUBLE_TAP, GestureType.TRIPLE_TAP -> "On an empty part of the home screen"
+                        GestureType.HOME_BUTTON -> "When you are already on the default page"
+                        else -> "Anywhere on the home screen"
+                    },
+                    listOfNotNull(app) + (CHOOSE_APP to "Open an app…") + GestureAction.entries.map { it.name to it.displayName },
+                    app?.first ?: (target as SwipeAction.Run).action.name
+                ) { v ->
+                    if (v == CHOOSE_APP) actions.chooseGestureApp(type) else save { it.copy(gestures = it.gestures + (type.name to v)) }
+                }
             } + SettingItem.Toggle(
                 "Allow screen lock",
                 "Lets the Lock action turn the screen off. Android may then ask for your PIN instead of your fingerprint.",
@@ -152,7 +190,8 @@ class SettingsRepository(
 
             SettingsCategory.BACKUP -> listOf(
                 SettingItem.Action("Create backup", "Saves layouts, settings, hidden apps and custom names with a passphrase", onClick = actions::createBackup),
-                SettingItem.Action("Restore backup", "Replaces your current setup. Widgets from another phone have to be added again.", onClick = actions::restoreBackup)
+                SettingItem.Action("Restore backup", "Replaces your current setup. Widgets from another phone have to be added again.", onClick = actions::restoreBackup),
+                SettingItem.Action("Import from Nova Launcher", "Brings in pages, folders and the dock. Widgets have to be added again.", onClick = actions::importNovaBackup)
             )
 
             SettingsCategory.ABOUT -> listOf(
@@ -172,6 +211,10 @@ class SettingsRepository(
         }
     }
 
+    private companion object {
+        const val CHOOSE_APP = "choose_app"
+    }
+
     private fun describe(rule: AutomationRule): String {
         val action = when (val a = rule.action) {
             is AutomationAction.SwitchProfile ->
@@ -182,9 +225,12 @@ class SettingsRepository(
     }
 
     private fun gridItems(s: LauncherSettings, actions: SettingsActions): List<SettingItem> = buildList {
-        add(SettingItem.Slider("Columns", "Icons across each page", 4..7, s.gridColumns) { v -> save { it.copy(gridColumns = v) } })
-        add(SettingItem.Slider("Rows", "Icons down each page", 4..8, s.gridRows) { v -> save { it.copy(gridRows = v) } })
-        add(SettingItem.Slider("Dock icons", "Most icons the dock can hold", 3..7, s.dockColumns) { v -> save { it.copy(dockColumns = v) } })
+        add(SettingItem.Slider("Columns", "Icons across each page", 3..12, s.gridColumns) { v -> save { it.copy(gridColumns = v) } })
+        add(SettingItem.Slider("Rows", "Icons down each page", 3..16, s.gridRows) { v -> save { it.copy(gridRows = v) } })
+        add(SettingItem.Slider("Side margin", "In dp", 0..40, s.pageMarginDp) { v -> save { it.copy(pageMarginDp = v) } })
+        add(SettingItem.Toggle("Endless pages", "The first page follows the last", s.infinitePages) { v -> save { it.copy(infinitePages = v) } })
+        add(SettingItem.Toggle("Page dots", "Shows which page you are on", s.showPageDots) { v -> save { it.copy(showPageDots = v) } })
+        add(SettingItem.Toggle("Add new apps", "Puts newly installed apps on the home screen", s.addNewApps) { v -> save { it.copy(addNewApps = v) } })
         if (s.allowRotation || !actions.canLockRotation) {
             add(SettingItem.Slider("Landscape columns", "Icons across when turned sideways", 5..10, s.landscapeColumns) { v -> save { it.copy(landscapeColumns = v) } })
             add(SettingItem.Slider("Landscape rows", "Icons down when turned sideways", 2..6, s.landscapeRows) { v -> save { it.copy(landscapeRows = v) } })

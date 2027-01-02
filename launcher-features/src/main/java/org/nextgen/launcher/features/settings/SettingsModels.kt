@@ -6,8 +6,9 @@ import org.nextgen.launcher.features.R
 /** Settings sections. A section exists only when everything in it works. */
 enum class SettingsCategory(val title: String, val summary: String, @DrawableRes val icon: Int) {
     HOME_SCREEN("Home screen", "Grid, dock and layout lock", R.drawable.glyph_screen),
-    APP_DRAWER("App drawer", "Grid or list, columns", R.drawable.glyph_grid),
-    ICONS("Icons", "Icon packs, themed icons, shape and size", R.drawable.glyph_shapes),
+    DOCK_FOLDERS("Dock and folders", "Dock size and style, folder look", R.drawable.glyph_folder),
+    APP_DRAWER("App drawer", "Grid or list, tabs and sorting", R.drawable.glyph_grid),
+    ICONS("Icons", "Icon packs, themed icons, shape and labels", R.drawable.glyph_shapes),
     APPEARANCE("Appearance", "Theme, wallpaper and motion", R.drawable.glyph_contrast),
     GESTURES("Gestures", "Swipes, taps, pinches and screen lock", R.drawable.glyph_touch),
     PROFILES("Profiles", "Work, Study, Gaming and more", R.drawable.glyph_people),
